@@ -1,0 +1,278 @@
+{
+  "format": "chromagate",
+  "schemaVersion": 2,
+  "resetOnExit": true,
+  "pollWindowMs": 500,
+  "pollHotkeyMs": 80,
+  "fallbackPresetValues": {
+    "brightness": 0,
+    "hue": 0,
+    "contrast": 100,
+    "saturation": 100,
+    "gamma": 1
+  },
+  "profiles": [
+    {
+      "id": "prof_alpha",
+      "name": "Alpha Game",
+      "description": "Тестовый профиль с тремя пресетами.",
+      "autoSwitch": true,
+      "switchMode": "hybrid",
+      "cycleHotkey": {
+        "vk": 118,
+        "name": "F7",
+        "code": "F7"
+      },
+      "resetHotkey": {
+        "vk": 121,
+        "name": "F10",
+        "code": "F10"
+      },
+      "defaultPresetId": "pre_alpha_main",
+      "apps": [
+        {
+          "id": "app_alpha_1",
+          "pattern": "Alpha Game",
+          "matchMode": "exact",
+          "label": "Alpha Game",
+          "enabled": true
+        }
+      ],
+      "presets": [
+        {
+          "id": "pre_alpha_main",
+          "name": "Основной",
+          "useDriverDefault": false,
+          "values": {
+            "temperature": 6500,
+            "brightness": 0,
+            "hue": 0,
+            "contrast": 100,
+            "saturation": 100,
+            "gamma": 1.0
+          },
+          "directHotkey": {
+            "vk": 97,
+            "name": "Num1",
+            "code": "Numpad1"
+          },
+          "includeInCycle": true,
+          "note": "Тестовые значения",
+          "temperatureEnabled": true
+        },
+        {
+          "id": "pre_alpha_dim",
+          "name": "Тёмный",
+          "useDriverDefault": false,
+          "values": {
+            "brightness": -40,
+            "hue": 0,
+            "contrast": 135,
+            "saturation": 118,
+            "gamma": 2.2
+          },
+          "directHotkey": {
+            "vk": 98,
+            "name": "Num2",
+            "code": "Numpad2"
+          },
+          "includeInCycle": true,
+          "note": "Тестовые значения"
+        },
+        {
+          "id": "pre_alpha_off",
+          "name": "ВЫКЛ",
+          "useDriverDefault": true,
+          "values": {
+            "brightness": null,
+            "hue": null,
+            "contrast": null,
+            "saturation": null,
+            "gamma": 1
+          },
+          "directHotkey": {
+            "vk": 96,
+            "name": "Num0",
+            "code": "Numpad0"
+          },
+          "includeInCycle": false,
+          "note": "Сброс к настройкам драйвера"
+        }
+      ]
+    },
+    {
+      "id": "prof_beta",
+      "name": "Beta",
+      "description": "Тестовый профиль с переключением по кругу.",
+      "autoSwitch": true,
+      "switchMode": "cycle",
+      "cycleHotkey": {
+        "vk": 119,
+        "name": "F8",
+        "code": "F8"
+      },
+      "resetHotkey": null,
+      "defaultPresetId": "pre_beta_day",
+      "apps": [
+        {
+          "id": "app_beta_1",
+          "pattern": "Beta",
+          "matchMode": "contains",
+          "label": "Beta",
+          "enabled": true
+        }
+      ],
+      "presets": [
+        {
+          "id": "pre_beta_day",
+          "name": "День",
+          "useDriverDefault": false,
+          "values": {
+            "brightness": 0,
+            "hue": 0,
+            "contrast": 100,
+            "saturation": 100,
+            "gamma": 1
+          },
+          "directHotkey": null,
+          "includeInCycle": true,
+          "note": "Тестовые значения"
+        },
+        {
+          "id": "pre_beta_night",
+          "name": "Ночь",
+          "useDriverDefault": false,
+          "values": {
+            "brightness": 30,
+            "hue": 0,
+            "contrast": 120,
+            "saturation": 110,
+            "gamma": 1.8
+          },
+          "directHotkey": null,
+          "includeInCycle": true,
+          "note": "Тестовые значения"
+        }
+      ]
+    },
+    {
+      "id": "prof_gamma",
+      "name": "Gamma",
+      "description": "Тестовый профиль без автопереключения.",
+      "autoSwitch": false,
+      "switchMode": "direct",
+      "cycleHotkey": {
+        "vk": 120,
+        "name": "F9",
+        "code": "F9"
+      },
+      "resetHotkey": {
+        "vk": 121,
+        "name": "F10",
+        "code": "F10"
+      },
+      "defaultPresetId": "pre_gamma_one",
+      "apps": [
+        {
+          "id": "app_gamma_1",
+          "pattern": "Gamma",
+          "matchMode": "contains",
+          "label": "Gamma",
+          "enabled": true
+        }
+      ],
+      "presets": [
+        {
+          "id": "pre_gamma_one",
+          "name": "Насыщенный",
+          "useDriverDefault": false,
+          "values": {
+            "brightness": 5,
+            "hue": 0,
+            "contrast": 116,
+            "saturation": 145,
+            "gamma": 1.1
+          },
+          "directHotkey": {
+            "vk": 116,
+            "name": "F5",
+            "code": "F5"
+          },
+          "includeInCycle": true
+        },
+        {
+          "id": "pre_gamma_two",
+          "name": "Контрастный",
+          "useDriverDefault": false,
+          "values": {
+            "brightness": -10,
+            "hue": 0,
+            "contrast": 138,
+            "saturation": 125,
+            "gamma": 1.3
+          },
+          "directHotkey": {
+            "vk": 117,
+            "name": "F6",
+            "code": "F6"
+          },
+          "includeInCycle": true
+        }
+      ]
+    },
+    {
+      "id": "prof_delta",
+      "name": "Delta",
+      "description": "Тестовый профиль программы с двумя режимами.",
+      "autoSwitch": true,
+      "switchMode": "cycle",
+      "cycleHotkey": {
+        "vk": 119,
+        "name": "F8",
+        "code": "F8"
+      },
+      "resetHotkey": null,
+      "defaultPresetId": "pre_delta_one",
+      "apps": [
+        {
+          "id": "app_delta_1",
+          "pattern": "delta.exe",
+          "matchMode": "exe",
+          "label": "delta.exe",
+          "enabled": true
+        }
+      ],
+      "presets": [
+        {
+          "id": "pre_delta_one",
+          "name": "Режим 1",
+          "useDriverDefault": false,
+          "values": {
+            "temperature": 6500,
+            "brightness": 0,
+            "hue": 0,
+            "contrast": 100,
+            "saturation": 100,
+            "gamma": 1.0
+          },
+          "directHotkey": null,
+          "includeInCycle": true
+        },
+        {
+          "id": "pre_delta_two",
+          "name": "Режим 2",
+          "useDriverDefault": false,
+          "values": {
+            "brightness": 15,
+            "hue": 0,
+            "contrast": 120,
+            "saturation": 115,
+            "gamma": 1.6
+          },
+          "directHotkey": null,
+          "includeInCycle": true
+        }
+      ]
+    }
+  ]
+}

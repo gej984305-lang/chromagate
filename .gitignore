@@ -1,0 +1,11 @@
+/target/
+*.exe
+
+# files the app writes next to the exe
+/config.json
+/config.json.bak
+/config.before-import-*.json
+/originals.json
+/originals.json.bak
+/crash.log
+*.tmp

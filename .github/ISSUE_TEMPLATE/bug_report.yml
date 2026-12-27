@@ -1,0 +1,34 @@
+name: Bug report / Сообщить об ошибке
+description: Something doesn't work / Что-то не работает
+labels: [bug]
+body:
+  - type: textarea
+    attributes:
+      label: What happened? / Что случилось?
+      description: What you did, what you expected, what you got / Что делали, чего ждали, что получилось
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: ChromaGate version / Версия
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Windows version / Версия Windows
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Graphics card and driver / Видеокарта и драйвер
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Monitors / Мониторы
+      description: How many and how they are connected / Сколько и как подключены
+  - type: textarea
+    attributes:
+      label: crash.log
+      description: Next to chromagate.exe, if present / Лежит рядом с программой, если есть
+      render: text

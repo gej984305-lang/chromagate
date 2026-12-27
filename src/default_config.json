@@ -1,0 +1,6 @@
+{
+  "format": "chromagate",
+  "schemaVersion": 2,
+  "resetOnExit": true,
+  "profiles": []
+}
