@@ -1,6 +1,6 @@
 # ChromaGate
 
-[English](README.md)
+[English](README.md) | Русский | [Deutsch](README.de.md) | [Español](README.es.md) | [Français](README.fr.md) | [Polski](README.pl.md) | [Português](README.pt.md) | [Türkçe](README.tr.md)
 
 ChromaGate — программа для Windows, которая настраивает цвет и гамму монитора под конкретную игру или приложение. Переключаетесь в игру, и включается её пресет. Уходите из неё, и возвращается прежний цвет.
 

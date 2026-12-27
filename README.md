@@ -1,6 +1,6 @@
 # ChromaGate
 
-[Русская версия](README.ru.md)
+English | [Русский](README.ru.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Français](README.fr.md) | [Polski](README.pl.md) | [Português](README.pt.md) | [Türkçe](README.tr.md)
 
 ChromaGate is a Windows app that changes your monitor's color and gamma for a particular game or program. When you switch to the game, its preset turns on. When you switch away, your previous color comes back.
 
