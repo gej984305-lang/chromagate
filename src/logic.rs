@@ -128,6 +128,8 @@ pub struct Config {
     pub compare_hotkey: Option<Hotkey>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub close_to_tray: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skip_displays: Vec<String>,
     pub profiles: Vec<Profile>,
@@ -170,7 +172,7 @@ pub fn fresh_ids(p: &mut Profile) {
 
 pub fn read_config(path: &Path) -> Result<Config, String> {
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    parse_config(&String::from_utf8(bytes).map_err(|_| "файл не в кодировке UTF-8")?)
+    parse_config(&String::from_utf8(bytes).map_err(|_| crate::i18n::t().err_not_utf8)?)
 }
 
 pub fn load_config(path: &Path) -> (Config, Option<String>, bool) {
@@ -179,9 +181,9 @@ pub fn load_config(path: &Path) -> (Config, Option<String>, bool) {
         match read_config(path) {
             Ok(cfg) => return (cfg, None, true),
             Err(e) => match std::fs::copy(path, path.with_extension("json.bak")) {
-                Ok(_) => warning = Some(format!("config.json повреждён ({e}). Копия: config.json.bak")),
+                Ok(_) => warning = Some(crate::i18n::fmt1(crate::i18n::t().err_config_corrupt_fmt, e)),
 
-                Err(c) => return (default_config(), Some(format!("config.json не прочитан ({e}), копию сделать не удалось: {c}")), false),
+                Err(c) => return (default_config(), Some(crate::i18n::fmt2(crate::i18n::t().err_config_unreadable_fmt, e, c)), false),
             },
         }
     }
@@ -197,7 +199,7 @@ pub fn write_json<T: Serialize>(path: &Path, data: &T) -> Result<(), String> {
     std::fs::File::create(&tmp)
         .and_then(|mut f| { f.write_all(text.as_bytes())?; f.sync_all() })
         .and_then(|_| std::fs::rename(&tmp, path))
-        .map_err(|e| format!("Не удалось сохранить {}: {e}", path.display()))
+        .map_err(|e| crate::i18n::fmt2(crate::i18n::t().err_save_fmt, path.display(), e))
 }
 
 pub fn envelope<T: Serialize>(kind: &str, payload: &T) -> Value {
@@ -210,13 +212,13 @@ pub fn share_code(value: &Value) -> String {
 
 pub fn decode_import(raw: &str) -> Result<Value, String> {
     let text = raw.trim().trim_start_matches('\u{feff}');
-    if text.is_empty() { return Err("Пустой текст импорта.".into()); }
+    if text.is_empty() { return Err(crate::i18n::t().err_import_empty.into()); }
     let text = match text.strip_prefix("CG2:") {
         Some(code) => String::from_utf8(STANDARD.decode(code.split_whitespace().collect::<String>()).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?,
         None => text.to_string(),
     };
     let data: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-    if !data.is_object() { return Err("Корневой элемент должен быть JSON-объектом.".into()); }
+    if !data.is_object() { return Err(crate::i18n::t().err_import_not_object.into()); }
     Ok(data)
 }
 
@@ -231,9 +233,9 @@ pub fn parse_import(raw: &str) -> Result<Import, String> {
         "profile" if has_payload => serde_json::from_value(data["payload"].take()).map(Import::Profile).map_err(|e| e.to_string()),
         _ => {
             let body = if kind == "config" { data["payload"].take() } else { data };
-            if !body["profiles"].is_array() { return Err("Формат не распознан.".into()); }
+            if !body["profiles"].is_array() { return Err(crate::i18n::t().err_import_unknown_format.into()); }
             let cfg = parse_config(&body.to_string())?;
-            if cfg.profiles.is_empty() { return Err("В файле нет профилей, настройки оставлены прежними.".into()); }
+            if cfg.profiles.is_empty() { return Err(crate::i18n::t().err_import_empty_profiles.into()); }
             Ok(Import::Config(cfg))
         }
     }
@@ -370,7 +372,7 @@ impl Originals {
             Ok(monitors) => { all.monitors = monitors; None }
             Err(e) => {
                 let _ = std::fs::copy(&all.path, all.path.with_extension("json.bak"));
-                Some(format!("originals.json повреждён ({e}), прежние значения цвета неизвестны. Копия: originals.json.bak"))
+                Some(crate::i18n::fmt1(crate::i18n::t().err_originals_corrupt_fmt, e))
             }
         };
         (all, warning)

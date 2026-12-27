@@ -97,8 +97,8 @@ impl Nvidia {
             }
             match (vibrance, hue) {
                 (0, 0) => Ok(()),
-                (0, code) => Err(format!("NVIDIA не изменила оттенок (код {code})")),
-                (code, _) => Err(format!("NVIDIA не изменила насыщенность (код {code})")),
+                (0, code) => Err(crate::i18n::fmt1(crate::i18n::t().err_nv_hue_fmt, code)),
+                (code, _) => Err(crate::i18n::fmt1(crate::i18n::t().err_nv_vib_fmt, code)),
             }
         }
     }

@@ -66,11 +66,12 @@ impl Adl {
     unsafe fn load() -> Result<Self, String> {
 
         let dll = LoadLibraryExW(wide("atiadlxx.dll").as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
-        if dll.is_null() { return Err("atiadlxx.dll не найдена (нет драйвера AMD?)".into()); }
+        if dll.is_null() { return Err(crate::i18n::t().err_adl_missing.into()); }
         macro_rules! f {
             ($name:literal, $ty:ty) => {
                 std::mem::transmute::<unsafe extern "system" fn() -> isize, $ty>(
-                    GetProcAddress(dll, concat!($name, "\0").as_ptr()).ok_or(concat!("нет функции ", $name))?,
+                    GetProcAddress(dll, concat!($name, "\0").as_ptr())
+                        .ok_or_else(|| crate::i18n::fmt1(crate::i18n::t().err_adl_func_fmt, $name))?,
                 )
             };
         }
@@ -149,7 +150,7 @@ impl Hardware {
         let stale: HashSet<String> = touched.difference(&selected).filter(|d| connected.contains(*d)).cloned().collect();
         let restored = self.restore(&stale);
         if selected.is_empty() {
-            return if auto { restored } else { Err("не выбран ни один подключённый монитор".into()) };
+            return if auto { restored } else { Err(crate::i18n::t().err_no_monitor.into()) };
         }
         if preset.is_none() { return self.restore(&selected).and(restored); }
         let saved = self.remember(&selected);
@@ -206,7 +207,7 @@ impl Hardware {
         for device in devices {
             let one = self.apply_to(None, &HashSet::from([device.clone()])).and_then(|_| {
                 if self.driver_missing(device) {
-                    return Err(format!("исходный цвет {device} не возвращён: драйвер видеокарты недоступен. Если видеокарту меняли, удалите originals.json"));
+                    return Err(crate::i18n::fmt1(crate::i18n::t().err_restore_no_driver_fmt, device));
                 }
                 self.originals.forget(device)
             });
@@ -236,7 +237,7 @@ impl Hardware {
         if self.adl.is_none() {
 
             amd = if needs_driver(preset) {
-                amd.map_err(|e| format!("{e}. Насыщенность и оттенок доступны только на мониторах AMD и NVIDIA"))
+                amd.map_err(|e| crate::i18n::fmt1(crate::i18n::t().err_sat_hue_vendor_fmt, e))
             } else {
                 Ok(())
             };
@@ -269,7 +270,7 @@ impl Hardware {
         unsafe {
             if self.adl.is_none() { self.adl = Some(Adl::load()?); }
             let adl = self.adl.as_ref().unwrap();
-            if (adl.create)(adl_alloc, 1) != 0 { return Err("ADL не запустился".into()); }
+            if (adl.create)(adl_alloc, 1) != 0 { return Err(crate::i18n::t().err_adl_init.into()); }
             let names = adl.device_names();
             for (a, d) in adl.active_displays() {
                 let name = names.get(&a);
@@ -306,7 +307,7 @@ impl Hardware {
         }
         let missed = restore && targets.iter()
             .any(|t| !seen.contains(t) && self.originals.monitors.get(t).is_some_and(|o| !o.amd.is_empty()));
-        if failed || missed { return Err("AMD не вернула исходные значения".into()); }
+        if failed || missed { return Err(crate::i18n::t().err_amd_restore.into()); }
         Ok(())
     }
 }
@@ -332,7 +333,7 @@ pub fn monitors() -> Vec<Monitor> {
         let mut screen = blank();
         unsafe { EnumDisplayDevicesW(adapter.DeviceName.as_ptr(), 0, &mut screen, 0) };
         let device = text(&adapter.DeviceName);
-        let primary = if adapter.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE != 0 { " (основной)" } else { "" };
+        let primary = if adapter.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE != 0 { crate::i18n::t().primary_suffix } else { "" };
         let label = format!("{} — {}{primary}", device.trim_start_matches(['\\', '.']), text(&screen.DeviceString));
         found.push(Monitor { device, label });
     }
@@ -367,7 +368,7 @@ fn set_gamma(ramp: &[u16], device: &str) -> Result<(), String> {
         }
     };
     if ok == 0 {
-        return Err("Windows не принял гамму (без AMD в неё входят яркость, контраст и температура). Нажмите «Снять ограничение гаммы» на вкладке «Дополнительно» и перезагрузите ПК.".into());
+        return Err(crate::i18n::t().err_gamma_rejected.into());
     }
     Ok(())
 }
@@ -464,12 +465,13 @@ pub fn keys_down() -> [bool; 256] {
 }
 
 pub fn key_name(vk: u32) -> String {
+    let tr = crate::i18n::t();
     match vk {
-        1 => "ЛКМ".into(),
-        2 => "ПКМ".into(),
-        4 => "СКМ".into(),
-        5 => "Мышь 4".into(),
-        6 => "Мышь 5".into(),
+        1 => tr.key_lmb.into(),
+        2 => tr.key_rmb.into(),
+        4 => tr.key_mmb.into(),
+        5 => tr.key_mouse4.into(),
+        6 => tr.key_mouse5.into(),
         0x30..=0x39 | 0x41..=0x5A => (vk as u8 as char).to_string(),
         0x60..=0x69 => format!("Num{}", vk - 0x60),
         0x70..=0x87 => format!("F{}", vk - 0x6F),

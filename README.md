@@ -4,7 +4,7 @@
 
 ChromaGate is a Windows app that changes your monitor's color and gamma for a particular game or program. When you switch to the game, its preset turns on. When you switch away, your previous color comes back.
 
-The interface is in Russian only.
+The interface supports Russian, English, German, Spanish, French, Polish, Portuguese, and Turkish. It picks your Windows language automatically, and you can change it on the Advanced tab.
 
 ## What it does
 
@@ -42,17 +42,17 @@ The `.exe` isn't code-signed, so Windows SmartScreen may warn you the first time
 
 ## First steps
 
-1. On the «Мои игры» (My games) tab, click «Добавить игру» (Add game) and pick a running program or an `.exe` file.
-2. You get two presets, «Обычный» (Normal) and «Яркий» (Bright). F8 switches between them.
+1. On the "My games" tab, click "Add game" and pick a running program or an `.exe` file.
+2. You get two presets, "Normal" and "Bright". F8 switches between them.
 3. Click a preset and move the sliders. Changes apply and save right away.
 
-To turn color correction off, click «Выключить цвет» (Turn color off) at the top or in the tray menu.
+To turn color correction off, click "Turn color off" at the top or in the tray menu.
 
-Closing the window sends ChromaGate to the tray. To quit, right-click the tray icon and choose «Выход» (Exit).
+Closing the window sends ChromaGate to the tray. To quit, right-click the tray icon and choose "Exit".
 
 ## If Windows rejects a strong gamma
 
-Windows limits how far the gamma ramp can change. The «Дополнительно» (Advanced) tab has a button that lifts the limit. It asks for administrator rights, sets `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ICM\GdiICMGammaRange` to `256`, and takes effect after a restart.
+Windows limits how far the gamma ramp can change. The "Advanced" tab has a button that lifts the limit. It asks for administrator rights, sets `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ICM\GdiICMGammaRange` to `256`, and takes effect after a restart.
 
 To undo it, delete that registry value and restart.
 
@@ -66,7 +66,7 @@ To undo it, delete that registry value and restart.
 | `config.before-import-*.json` | Settings saved before a full import |
 | `crash.log` | Crash details |
 
-If the app or the PC crashes while a preset is on, start ChromaGate and click «Выключить цвет» to restore the saved color.
+If the app or the PC crashes while a preset is on, start ChromaGate and click "Turn color off" to restore the saved color.
 
 ## Games and anti-cheat
 

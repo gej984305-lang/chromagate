@@ -1,4 +1,5 @@
 use crate::engine::{lock, Bind, Shared, State};
+use crate::i18n::{self, fmt1, fmt2, Lang};
 use crate::logic::*;
 use crate::preview::{Preview, Request, Status};
 use crate::theme::*;
@@ -9,8 +10,10 @@ use std::time::{Duration, Instant};
 
 const SWATCH: [[u8; 3]; 8] = [[24, 24, 24], [64, 64, 64], [128, 128, 128], [208, 208, 208],
     [196, 64, 56], [80, 158, 72], [60, 100, 190], [198, 168, 110]];
-const MODES: [(&str, &str); 4] = [("contains", "Заголовок содержит"), ("exact", "Заголовок целиком"),
-    ("regex", "Регулярное выражение"), ("exe", "Имя .exe")];
+fn modes() -> [(&'static str, &'static str); 4] {
+    let tr = i18n::t();
+    [("contains", tr.mode_contains), ("exact", tr.mode_exact), ("regex", tr.mode_regex), ("exe", tr.mode_exe)]
+}
 
 #[derive(PartialEq)]
 enum Tab { Studio, Rules, Io }
@@ -66,8 +69,8 @@ fn strong(text: impl Into<String>) -> RichText { RichText::new(text).font(semi(B
 fn hint(text: impl Into<String>) -> RichText { RichText::new(text).size(SMALL).color(TEXT_SEC) }
 
 fn field(ui: &mut Ui, text: &str) -> egui::Response {
-    ui.allocate_ui_with_layout(vec2(150.0, 32.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-        ui.set_min_width(150.0);
+    ui.allocate_ui_with_layout(vec2(165.0, 32.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.set_min_width(165.0);
         ui.label(RichText::new(text).color(TEXT_SEC))
     }).inner
 }
@@ -82,18 +85,19 @@ fn apps_text(rules: &[Rule]) -> String {
 }
 
 fn summary(pre: &Preset) -> String {
-    if pre.use_driver_default { return "Обычный цвет, без изменений".into(); }
+    let tr = i18n::t();
+    if pre.use_driver_default { return tr.driver_default.into(); }
     let v = pre.values;
     let mut parts = Vec::new();
     if pre.temperature_enabled.unwrap_or(true) {
         if let Some(kelvin) = v.temperature.filter(|&k| k != 6500.0) { parts.push(format!("{kelvin:.0} K")); }
     }
-    if let Some(x) = v.brightness.filter(|&x| x != 0.0) { parts.push(format!("яркость {x:+.0}")); }
-    if let Some(x) = v.hue.filter(|&x| x != 0.0) { parts.push(format!("оттенок {x:+.0}")); }
-    if let Some(x) = v.contrast.filter(|&x| x != 100.0) { parts.push(format!("контраст {x:.0}")); }
-    if let Some(x) = v.saturation.filter(|&x| x != 100.0) { parts.push(format!("насыщенность {x:.0}")); }
-    if let Some(x) = v.gamma.filter(|&x| x != 1.0) { parts.push(format!("гамма {x:.1}")); }
-    if parts.is_empty() { "Без изменений цвета".into() } else { parts.join(", ") }
+    if let Some(x) = v.brightness.filter(|&x| x != 0.0) { parts.push(format!("{} {x:+.0}", tr.s_brightness)); }
+    if let Some(x) = v.hue.filter(|&x| x != 0.0) { parts.push(format!("{} {x:+.0}", tr.s_hue)); }
+    if let Some(x) = v.contrast.filter(|&x| x != 100.0) { parts.push(format!("{} {x:.0}", tr.s_contrast)); }
+    if let Some(x) = v.saturation.filter(|&x| x != 100.0) { parts.push(format!("{} {x:.0}", tr.s_saturation)); }
+    if let Some(x) = v.gamma.filter(|&x| x != 1.0) { parts.push(format!("{} {x:.1}", tr.s_gamma)); }
+    if parts.is_empty() { tr.no_color_changes.into() } else { parts.join(", ") }
 }
 
 fn on_screen(s: &State) -> Option<String> {
@@ -103,18 +107,18 @@ fn on_screen(s: &State) -> Option<String> {
 }
 
 fn bind_control(ui: &mut Ui, s: &State, hotkey: &Option<Hotkey>, bind: Bind, acts: &mut Vec<Act>, reversed: bool) {
-    const REMOVE: &str = "Убрать клавишу";
+    let remove_tip = i18n::t().remove_key;
     let capturing = s.capture.as_ref() == Some(&bind);
     let mut remove = false;
     if reversed {
         if hotkey.is_some() {
-            remove = icon_button(ui, Tone::Quiet, Icon::Close, REMOVE).clicked();
+            remove = icon_button(ui, Tone::Quiet, Icon::Close, remove_tip).clicked();
         } else {
             ui.add_space(32.0 + ui.spacing().item_spacing.x);
         }
     }
     if keycap(ui, hotkey.as_ref().map(|h| h.name.as_str()), capturing).clicked() { acts.push(Act::Capture(bind.clone())); }
-    if !reversed && hotkey.is_some() { remove = icon_button(ui, Tone::Quiet, Icon::Close, REMOVE).clicked(); }
+    if !reversed && hotkey.is_some() { remove = icon_button(ui, Tone::Quiet, Icon::Close, remove_tip).clicked(); }
     if remove { acts.push(Act::ClearKey(bind)); }
 }
 
@@ -149,17 +153,18 @@ impl App {
     }
 
     fn profiles_panel(&mut self, ui: &mut Ui, s: &mut State, acts: &mut Vec<Act>) {
+        let tr = i18n::t();
         let footer = egui::Frame::new().inner_margin(egui::Margin { left: 4, right: 0, top: 10, bottom: 0 });
         egui::TopBottomPanel::bottom("auto_switch").frame(footer).show_inside(ui, |ui| {
-            toggle(ui, &mut s.auto, "Автопереключение");
+            toggle(ui, &mut s.auto, tr.auto_switch);
         });
-        ui.label(RichText::new("Игры и программы").font(semi(BODY)).color(TEXT_SEC));
+        ui.label(RichText::new(tr.games_and_apps).font(semi(BODY)).color(TEXT_SEC));
 
         let tone = if s.cfg.profiles.is_empty() { Tone::Primary } else { Tone::Secondary };
-        if wide_button(ui, tone, Icon::Plus, "Добавить игру").clicked() {
+        if wide_button(ui, tone, Icon::Plus, tr.add_game).clicked() {
             acts.push(Act::Open(Dialog::Pick { target: Target::NewGame, query: String::new(), apps: sys::running_apps() }));
         }
-        ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Поиск")
+        ui.add(egui::TextEdit::singleline(&mut self.search).hint_text(tr.search)
             .margin(egui::Margin::symmetric(10, 7)).desired_width(f32::INFINITY));
         ui.add_space(4.0);
         let query = self.search.trim().to_lowercase();
@@ -168,32 +173,33 @@ impl App {
             for (i, p) in s.cfg.profiles.iter().enumerate() {
                 if !p.name.to_lowercase().contains(&query) { continue; }
                 let live = s.applied.as_ref().is_some_and(|id| p.presets.iter().any(|x| x.id == *id));
-                let manual = if p.auto_switch { "" } else { ", вручную" };
-                let detail = format!("Пресетов: {}{manual}", p.presets.len());
+                let manual = if p.auto_switch { "" } else { tr.manual_suffix };
+                let detail = fmt2(tr.presets_count_fmt, p.presets.len(), manual);
                 if list_row(ui, i == s.profile, &p.name, &detail, live) { acts.push(Act::Select(i)); }
             }
         });
     }
 
     fn center_panel(&self, ui: &mut Ui, s: &State, acts: &mut Vec<Act>) {
+        let tr = i18n::t();
         let Some(prof) = s.current() else {
             ui.add_space(96.0);
             ui.vertical_centered(|ui| {
                 let (rect, _) = ui.allocate_exact_size(vec2(48.0, 48.0), Sense::hover());
                 logo(ui.painter(), rect.center(), 22.0);
                 ui.add_space(8.0);
-                ui.heading("Пока нет ни одной игры");
-                ui.label(hint("Нажмите «+ Добавить» слева и выберите игру или программу. Для неё появятся пресеты."));
+                ui.heading(tr.no_games_title);
+                ui.label(hint(tr.no_games_hint));
             });
             return;
         };
         ui.allocate_ui_with_layout(vec2(ui.available_width(), 34.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
-            if icon_button(ui, Tone::QuietDanger, Icon::Trash, "Удалить").clicked() {
+            if icon_button(ui, Tone::QuietDanger, Icon::Trash, tr.delete).clicked() {
                 acts.push(Act::Open(Dialog::DeleteProfile(prof.id.clone())));
             }
-            if icon_button(ui, Tone::Quiet, Icon::Copy, "Дублировать").clicked() { acts.push(Act::Duplicate); }
-            if icon_button(ui, Tone::Quiet, Icon::Pencil, "Переименовать").clicked() {
+            if icon_button(ui, Tone::Quiet, Icon::Copy, tr.duplicate).clicked() { acts.push(Act::Duplicate); }
+            if icon_button(ui, Tone::Quiet, Icon::Pencil, tr.rename).clicked() {
                 acts.push(Act::Open(Dialog::Rename { id: prof.id.clone(), name: prof.name.clone(), auto: prof.auto_switch }));
             }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -205,29 +211,29 @@ impl App {
         card(ui, CARD, LINE, |ui| {
             let apps = apps_text(&prof.apps);
             ui.horizontal_wrapped(|ui| {
-                field(ui, "Игра").on_hover_text("Цвет включается только в её окне (на том мониторе, где оно) и выключается, когда уходите в другое");
+                field(ui, tr.game_label).on_hover_text(tr.game_tooltip);
                 if apps.is_empty() {
-                    ui.label(RichText::new("Не выбрана").color(TEXT_SEC));
+                    ui.label(RichText::new(tr.not_selected).color(TEXT_SEC));
                 } else {
                     ui.label(strong(apps.as_str()));
                 }
                 ui.add_space(4.0);
-                let (tone, text) = if apps.is_empty() { (Tone::Primary, "Выбрать игру") } else { (Tone::Secondary, "Сменить") };
+                let (tone, text) = if apps.is_empty() { (Tone::Primary, tr.select_game) } else { (Tone::Secondary, tr.change) };
                 if button(ui, tone, None, text).clicked() {
                     let target = Target::Profile(prof.id.clone());
                     acts.push(Act::Open(Dialog::Pick { target, query: String::new(), apps: sys::running_apps() }));
                 }
-                if !apps.is_empty() && !prof.auto_switch { ui.colored_label(WARM, "автовключение выключено"); }
+                if !apps.is_empty() && !prof.auto_switch { ui.colored_label(WARM, tr.auto_switch_off); }
             });
             ui.separator();
-            for (text, key, bind, last) in [("Следующий пресет", &prof.cycle_hotkey, Bind::Cycle(prof.id.clone()), false),
-                ("Выключить цвет", &prof.reset_hotkey, Bind::Reset(prof.id.clone()), true)] {
+            for (text, key, bind, last) in [(tr.next_preset, &prof.cycle_hotkey, Bind::Cycle(prof.id.clone()), false),
+                (tr.color_off, &prof.reset_hotkey, Bind::Reset(prof.id.clone()), true)] {
                 ui.horizontal_wrapped(|ui| {
-                    field(ui, text).on_hover_text("Нажмите кнопку, затем клавишу или кнопку мыши.\nEsc: отмена. Backspace: сбросить. Крестик: убрать");
+                    field(ui, text).on_hover_text(tr.hotkey_tooltip);
                     bind_control(ui, s, key, bind, acts, false);
                     if last {
                         ui.add_space(12.0);
-                        if button(ui, Tone::QuietDanger, Some(Icon::Trash), "Сбросить все клавиши").clicked() {
+                        if button(ui, Tone::QuietDanger, Some(Icon::Trash), tr.reset_all_keys).clicked() {
                             acts.push(Act::Open(Dialog::ClearKeys(prof.id.clone())));
                         }
                     }
@@ -237,18 +243,18 @@ impl App {
 
         ui.add_space(12.0);
         ui.horizontal(|ui| {
-            ui.label(title("Пресеты"));
+            ui.label(title(tr.presets));
             ui.add_space(4.0);
-            if button(ui, Tone::Secondary, Some(Icon::Plus), "Новый пресет").clicked() { acts.push(Act::AddPreset); }
+            if button(ui, Tone::Secondary, Some(Icon::Plus), tr.new_preset).clicked() { acts.push(Act::AddPreset); }
         });
-        ui.label(hint("Нажмите пресет, чтобы настроить. Общая клавиша переключает по очереди."))
-            .on_hover_text("Выбранный пресет включится и при следующем заходе в игру.\nЕсли назначить одну клавишу нескольким пресетам, она переключает их по кругу.");
+        ui.label(hint(tr.presets_hint))
+            .on_hover_text(tr.presets_tooltip);
         let total = prof.presets.len();
         for (i, pre) in prof.presets.iter().enumerate() {
             let active = s.preset.as_deref() == Some(&pre.id);
             let live = s.applied.as_deref() == Some(&pre.id);
             let apps = apps_text(&pre.apps);
-            let detail = if !active && !apps.is_empty() { format!("Программа: {apps}, {}", summary(pre)) } else { summary(pre) };
+            let detail = if !active && !apps.is_empty() { fmt2(tr.program_detail_fmt, &apps, summary(pre)) } else { summary(pre) };
             let clicked = clickable_card(ui, &pre.id, active, |ui| {
                 ui.allocate_ui_with_layout(vec2(ui.available_width(), 52.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     ui.set_min_height(52.0);
@@ -270,11 +276,11 @@ impl App {
                                 ui.horizontal(|ui| {
                                     ui.scope(|ui| {
 
-                                        let room = ui.available_width() - if live { 90.0 } else { 0.0 };
+                                        let room = ui.available_width() - if live { 96.0 } else { 0.0 };
                                         ui.set_max_width(room.max(40.0));
                                         ui.add(egui::Label::new(title(pre.name.as_str())).truncate());
                                     });
-                                    if live { badge(ui, "Активен"); }
+                                    if live { badge(ui, tr.active); }
                                 });
                                 ui.add(egui::Label::new(hint(detail.as_str())).truncate());
                             });
@@ -284,33 +290,33 @@ impl App {
                 if !active { return; }
                 ui.separator();
                 let mut cycle = pre.include_in_cycle.unwrap_or(true);
-                if toggle(ui, &mut cycle, "Участвует в «Следующий»").changed() {
+                if toggle(ui, &mut cycle, tr.include_in_cycle).changed() {
                     acts.push(Act::Cycle(pre.id.clone(), cycle));
                 }
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(format!("Программа: {}", if apps.is_empty() { "как у игры" } else { &apps }));
+                    ui.label(fmt1(tr.program_fmt, if apps.is_empty() { tr.same_as_game } else { &apps }));
                     ui.add_space(4.0);
-                    if button(ui, Tone::Secondary, None, if apps.is_empty() { "Выбрать свою" } else { "Сменить" }).clicked() {
+                    if button(ui, Tone::Secondary, None, if apps.is_empty() { tr.pick_own } else { tr.change }).clicked() {
                         let target = Target::Preset(pre.id.clone());
                         acts.push(Act::Open(Dialog::Pick { target, query: String::new(), apps: sys::running_apps() }));
                     }
-                    if !apps.is_empty() && button(ui, Tone::Quiet, None, "Убрать").clicked() {
+                    if !apps.is_empty() && button(ui, Tone::Quiet, None, tr.remove).clicked() {
                         acts.push(Act::SetProgram(Target::Preset(pre.id.clone()), None));
                     }
                 });
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
-                    if button(ui, Tone::Quiet, Some(Icon::Pencil), "Переименовать").clicked() {
+                    if button(ui, Tone::Quiet, Some(Icon::Pencil), tr.rename).clicked() {
                         acts.push(Act::Open(Dialog::RenamePreset { id: pre.id.clone(), name: pre.name.clone() }));
                     }
-                    if button(ui, Tone::Quiet, Some(Icon::Copy), "Копировать в…").clicked() {
+                    if button(ui, Tone::Quiet, Some(Icon::Copy), tr.copy_to).clicked() {
                         acts.push(Act::Open(Dialog::Copy { preset: pre.id.clone(), to: 0, mv: false }));
                     }
-                    if button(ui, Tone::Quiet, Some(Icon::Export), "Экспорт").clicked() { acts.push(Act::ExportPreset(pre.id.clone())); }
+                    if button(ui, Tone::Quiet, Some(Icon::Export), tr.export).clicked() { acts.push(Act::ExportPreset(pre.id.clone())); }
                     ui.add_space(8.0);
-                    if i > 0 && icon_button(ui, Tone::Quiet, Icon::Up, "Выше в списке").clicked() { acts.push(Act::Move(i, i - 1)); }
-                    if i + 1 < total && icon_button(ui, Tone::Quiet, Icon::Down, "Ниже в списке").clicked() { acts.push(Act::Move(i, i + 1)); }
-                    if total > 1 && icon_button(ui, Tone::QuietDanger, Icon::Trash, "Удалить").clicked() {
+                    if i > 0 && icon_button(ui, Tone::Quiet, Icon::Up, tr.move_up).clicked() { acts.push(Act::Move(i, i - 1)); }
+                    if i + 1 < total && icon_button(ui, Tone::Quiet, Icon::Down, tr.move_down).clicked() { acts.push(Act::Move(i, i + 1)); }
+                    if total > 1 && icon_button(ui, Tone::QuietDanger, Icon::Trash, tr.delete).clicked() {
                         acts.push(Act::Open(Dialog::DeletePreset(pre.id.clone())));
                     }
                 });
@@ -320,9 +326,10 @@ impl App {
     }
 
     fn inspector(&mut self, ui: &mut Ui, s: &mut State, acts: &mut Vec<Act>) {
+        let tr = i18n::t();
         let Some(id) = s.preset.clone() else {
-            ui.label(title("Цветокоррекция выключена"));
-            ui.label(hint("Применены значения драйвера видеокарты.\nВыберите пресет в списке."));
+            ui.label(title(tr.correction_off));
+            ui.label(hint(tr.correction_off_hint));
             return;
         };
         let rules = target_rules(&s.cfg.profiles, &id);
@@ -341,7 +348,7 @@ impl App {
 
         if !self.zoom { self.preview_view(ui, &rules, false); }
 
-        if toggle(ui, &mut pre.use_driver_default, "Обычный цвет, без изменений").changed() {
+        if toggle(ui, &mut pre.use_driver_default, tr.driver_default).changed() {
             apply = true;
         }
         ui.separator();
@@ -350,12 +357,12 @@ impl App {
         let mut temp_toggled = false;
         let v = &mut pre.values;
         let sliders: [(&str, &mut Option<f64>, (f64, f64, f64), f64, &[u32]); 6] = [
-            ("Цветовая температура", &mut v.temperature, (4000.0, 10000.0, 100.0), 6500.0, &[0xff9a3c, 0xf4f4f4, 0x7fb0ff]),
-            ("Яркость", &mut v.brightness, (-100.0, 100.0, 1.0), 0.0, &[0x000000, 0xffffff]),
-            ("Оттенок", &mut v.hue, (-30.0, 30.0, 1.0), 0.0, &[0xc2449a, 0xd04a3c, 0xc9a23a]),
-            ("Контрастность", &mut v.contrast, (0.0, 200.0, 1.0), 100.0, &[0x777777, 0x777777, 0xf0f0f0]),
-            ("Насыщенность", &mut v.saturation, (0.0, 200.0, 1.0), 100.0, &[0x808080, 0xe0483e]),
-            ("Гамма (GDI)", &mut v.gamma, (GAMMA_MIN, GAMMA_MAX, 0.1), 1.0, &[0x222222, 0xd8d8d8]),
+            (tr.color_temperature, &mut v.temperature, (4000.0, 10000.0, 100.0), 6500.0, &[0xff9a3c, 0xf4f4f4, 0x7fb0ff]),
+            (tr.brightness, &mut v.brightness, (-100.0, 100.0, 1.0), 0.0, &[0x000000, 0xffffff]),
+            (tr.hue, &mut v.hue, (-30.0, 30.0, 1.0), 0.0, &[0xc2449a, 0xd04a3c, 0xc9a23a]),
+            (tr.contrast, &mut v.contrast, (0.0, 200.0, 1.0), 100.0, &[0x777777, 0x777777, 0xf0f0f0]),
+            (tr.saturation, &mut v.saturation, (0.0, 200.0, 1.0), 100.0, &[0x808080, 0xe0483e]),
+            (tr.gamma_gdi, &mut v.gamma, (GAMMA_MIN, GAMMA_MAX, 0.1), 1.0, &[0x222222, 0xd8d8d8]),
         ];
         for (i, (label, slot, range, neutral, colors)) in sliders.into_iter().enumerate() {
             let mut value = if off { neutral } else { slot.unwrap_or(neutral) };
@@ -366,7 +373,7 @@ impl App {
                 let enabled = !off && (i != 0 || temp_on);
                 ui.horizontal(|ui| {
                     if i == 0 {
-                        temp_toggled = ui.checkbox(&mut temp_on, label).on_hover_text("Включить или выключить температуру").changed();
+                        temp_toggled = ui.checkbox(&mut temp_on, label).on_hover_text(tr.temp_toggle_tip).changed();
                     } else {
                         ui.label(label);
                     }
@@ -390,22 +397,23 @@ impl App {
             apply = true;
         }
         ui.add_space(4.0);
-        if button(ui, Tone::Secondary, None, "Вернуть стандартные значения").clicked() {
+        if button(ui, Tone::Secondary, None, tr.restore_defaults).clicked() {
             pre.temperature_enabled = None;
             pre.use_driver_default = false;
             pre.values = NEUTRAL;
             apply = true;
         }
-        ui.label(hint("Изменения применяются и сохраняются сразу"));
+        ui.label(hint(tr.applied_immediately));
         ui.separator();
         let gamma = if pre.use_driver_default { 1.0 } else { pre.values.gamma.unwrap_or(1.0) };
-        ui.label(hint(format!("Гамма GDI: {gamma:.1}")));
+        ui.label(hint(fmt1(tr.gamma_value_fmt, format!("{gamma:.1}"))));
         gamma_curve(ui, gamma);
         if apply { acts.push(Act::Activate(id)); }
         self.dirty |= edited || apply;
     }
 
     fn preview_view(&mut self, ui: &mut Ui, rules: &[Rule], big: bool) {
+        let tr = i18n::t();
         let program = apps_text(rules);
 
         let area = if big { ui.available_size() - vec2(0.0, 36.0) } else { vec2(ui.available_width(), 200.0) };
@@ -414,13 +422,11 @@ impl App {
         let (Some(before), Some(after), false) = (&self.preview.before, &self.preview.after, rules.is_empty()) else {
             let locked = rules.is_empty() || status == Some(Status::Closed);
             let text: String = match status {
-                _ if rules.is_empty() => "Предпросмотр заблокирован\nВыберите программу для этой игры".into(),
-                Some(Status::Closed) => format!("Предпросмотр заблокирован\nОткройте {program}, и кадр появится сам"),
-                Some(Status::Minimized) => format!("Окно {program} свёрнуто. Разверните его, чтобы снять кадр.\n\
-                    Игры в полноэкранном режиме сворачиваются при Alt+Tab: включите «в окне без рамки»"),
-                Some(Status::Blank) => "Окно не отдаёт картинку. Включите в игре режим «в окне без рамки».\n\
-                    Если игра запущена от администратора, запустите так же ChromaGate".into(),
-                _ => "Ищу окно программы…".into(),
+                _ if rules.is_empty() => tr.preview_no_program.into(),
+                Some(Status::Closed) => fmt1(tr.preview_closed_fmt, &program),
+                Some(Status::Minimized) => fmt1(tr.preview_minimized_fmt, &program),
+                Some(Status::Blank) => tr.preview_blank.into(),
+                _ => tr.preview_searching.into(),
             };
             let height = if big { area.y } else { 180.0 };
             let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
@@ -444,13 +450,14 @@ impl App {
         let texture = if original { before } else { after };
         egui::Image::new((texture.id(), size)).corner_radius(2).paint_at(ui, rect);
         if original {
-            let chip = Rect::from_min_size(rect.min + vec2(8.0, 8.0), vec2(84.0, 24.0));
+            let galley = ui.painter().layout_no_wrap(tr.original.to_owned(), semi(SMALL), TEXT);
+            let chip = Rect::from_min_size(rect.min + vec2(8.0, 8.0), vec2((galley.size().x + 18.0).max(72.0), 24.0));
             ui.painter().rect_filled(chip, 6, Color32::from_black_alpha(190));
-            ui.painter().text(chip.center(), egui::Align2::CENTER_CENTER, "Оригинал", semi(SMALL), TEXT);
+            ui.painter().galley(chip.center() - galley.size() / 2.0, galley, TEXT);
         }
         if !big {
             let corner = Rect::from_min_size(pos2(rect.right() - 38.0, rect.top() + 6.0), vec2(32.0, 32.0));
-            let expand = ui.interact(corner, ui.id().with("expand"), Sense::click()).on_hover_text("Увеличить предпросмотр");
+            let expand = ui.interact(corner, ui.id().with("expand"), Sense::click()).on_hover_text(tr.expand_preview);
             let shade = if expand.hovered() || expand.has_focus() { 225 } else { 160 };
             ui.painter().rect_filled(corner, 6, Color32::from_black_alpha(shade));
             icon(ui.painter(), corner.center(), Icon::Expand, TEXT);
@@ -460,22 +467,23 @@ impl App {
             }
         }
         ui.label(hint(match status {
-            Some(Status::Minimized) => "Окно свёрнуто, это последний кадр",
-            Some(Status::Blank) => "Новый кадр не снимается, это последний",
-            _ => "Примерный вид. Зажмите мышь, чтобы увидеть оригинал",
+            Some(Status::Minimized) => tr.preview_note_minimized,
+            Some(Status::Blank) => tr.preview_note_blank,
+            _ => tr.preview_note_live,
         }));
     }
 
     fn zoomed_view(&mut self, ui: &mut Ui, s: &State) {
+        let tr = i18n::t();
         let Some(id) = s.preset.as_deref() else { return };
         let rules = target_rules(&s.cfg.profiles, id);
         ui.allocate_ui_with_layout(vec2(ui.available_width(), 34.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if button(ui, Tone::Secondary, Some(Icon::Close), "Свернуть (Esc)").clicked() {
+            if button(ui, Tone::Secondary, Some(Icon::Close), tr.collapse_esc).clicked() {
                 self.zoom = false;
                 ui.ctx().request_repaint();
             }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                ui.label(title("Предпросмотр"));
+                ui.label(title(tr.preview));
                 ui.add(egui::Label::new(hint(apps_text(&rules))).truncate());
             });
         });
@@ -483,24 +491,26 @@ impl App {
     }
 
     fn rules_tab(&mut self, ui: &mut Ui, s: &mut State, acts: &mut Vec<Act>) {
+        let tr = i18n::t();
+        let mode_list = modes();
         ui.set_max_width(1080.0);
-        ui.heading("Дополнительные настройки");
+        ui.heading(tr.advanced_heading);
         ui.add_space(4.0);
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
 
             ui.columns(2, |columns| {
                 self.program_card(&mut columns[0], s, acts);
                 let ui = &mut columns[1];
-                ui.label(title("Окна игр"));
-                ui.label(hint("Выберите программу или задайте заголовок окна. Программа отдельного пресета важнее программы профиля."));
-                if s.cfg.profiles.is_empty() { ui.label(hint("Пока нет ни одной игры")); }
+                ui.label(title(tr.game_windows));
+                ui.label(hint(tr.game_windows_hint));
+                if s.cfg.profiles.is_empty() { ui.label(hint(tr.no_games_title)); }
                 for p in &mut s.cfg.profiles {
                     card(ui, CARD, LINE, |ui| {
                         ui.label(title(p.name.as_str()));
-                        self.dirty |= toggle(ui, &mut p.auto_switch, "Автопереключение").changed();
+                        self.dirty |= toggle(ui, &mut p.auto_switch, tr.auto_switch).changed();
                         for rule in &p.apps {
                             ui.allocate_ui_with_layout(vec2(ui.available_width(), 32.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if icon_button(ui, Tone::QuietDanger, Icon::Close, "Убрать").clicked() {
+                                if icon_button(ui, Tone::QuietDanger, Icon::Close, tr.remove).clicked() {
                                     acts.push(Act::DeleteRule(p.id.clone(), rule.id.clone()));
                                 }
                                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -508,23 +518,23 @@ impl App {
                                         ui.set_max_width((ui.available_width() - 170.0).max(60.0));
                                         ui.add(egui::Label::new(strong(rule.pattern.as_str())).truncate());
                                     });
-                                    ui.label(hint(MODES.iter().find(|m| m.0 == rule.match_mode).map_or("", |m| m.1)));
+                                    ui.label(hint(mode_list.iter().find(|m| m.0 == rule.match_mode).map_or("", |m| m.1)));
                                 });
                             });
                         }
-                        if button(ui, Tone::Secondary, Some(Icon::Plus), "Выбрать программу").clicked() {
+                        if button(ui, Tone::Secondary, Some(Icon::Plus), tr.pick_program).clicked() {
                             let target = Target::AddRule(p.id.clone());
                             acts.push(Act::Open(Dialog::Pick { target, query: String::new(), apps: sys::running_apps() }));
                         }
-                        ui.label(hint("Или впишите вручную"));
+                        ui.label(hint(tr.or_type_manually));
                         let (pattern, mode) = self.rule_edit.entry(p.id.clone()).or_default();
                         ui.horizontal_wrapped(|ui| {
                             ui.add(egui::TextEdit::singleline(pattern).margin(egui::Margin::symmetric(10, 7)).desired_width(160.0));
-                            egui::ComboBox::from_id_salt(&p.id).selected_text(MODES[*mode].1).show_ui(ui, |ui| {
-                                for (i, m) in MODES.iter().enumerate() { ui.selectable_value(mode, i, m.1); }
+                            egui::ComboBox::from_id_salt(&p.id).selected_text(mode_list[*mode].1).show_ui(ui, |ui| {
+                                for (i, m) in mode_list.iter().enumerate() { ui.selectable_value(mode, i, m.1); }
                             });
-                            if button(ui, Tone::Secondary, None, "Добавить").clicked() {
-                                acts.push(Act::AddRule(p.id.clone(), pattern.trim().into(), MODES[*mode].0));
+                            if button(ui, Tone::Secondary, None, tr.add).clicked() {
+                                acts.push(Act::AddRule(p.id.clone(), pattern.trim().into(), mode_list[*mode].0));
                             }
                         });
                     });
@@ -534,35 +544,56 @@ impl App {
     }
 
     fn program_card(&mut self, ui: &mut Ui, s: &mut State, acts: &mut Vec<Act>) {
+        let tr = i18n::t();
         let mut system = self.system.take()
             .filter(|c| c.at.elapsed() < Duration::from_secs(1))
             .unwrap_or_else(|| SystemInfo {
                 at: Instant::now(), monitors: sys::monitors(),
                 autostart: win::autostart_enabled(), unlocked: win::gamma_unlocked(),
             });
-        ui.label(title("Программа"));
+        ui.label(title(tr.program));
         card(ui, CARD, LINE, |ui| {
-            ui.label(hint(format!("Окно: {}", s.window)));
-            self.dirty |= toggle(ui, &mut s.cfg.reset_on_exit, "Сбрасывать цвет при выходе").changed();
+            let mut chosen = i18n::lang();
+            ui.horizontal(|ui| {
+                ui.label(tr.language);
+                egui::ComboBox::from_id_salt("language").selected_text(chosen.name()).show_ui(ui, |ui| {
+                    for lang in Lang::ALL {
+                        ui.selectable_value(&mut chosen, lang, lang.name());
+                    }
+                });
+            });
+            if chosen != i18n::lang() {
+                i18n::set_lang(chosen);
+                s.cfg.language = Some(chosen.code().into());
+                s.say(i18n::t().ready);
+                system.monitors = sys::monitors();
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(i18n::t().window_title.into()));
+                self.dirty = true;
+            }
+            let tr = i18n::t();
+            ui.separator();
+            ui.label(hint(fmt1(tr.window_fmt, &s.window)));
+            self.dirty |= toggle(ui, &mut s.cfg.reset_on_exit, tr.reset_on_exit).changed();
             let mut tray = s.cfg.close_to_tray.unwrap_or(true);
-            if toggle(ui, &mut tray, "Крестик сворачивает в трей (выход через значок у часов)").changed() {
+            if toggle(ui, &mut tray, tr.close_to_tray).changed() {
                 s.cfg.close_to_tray = Some(tray);
                 self.dirty = true;
             }
             let mut auto = system.autostart;
-            if toggle(ui, &mut auto, "Запускать вместе с Windows (сразу в трее)").changed() {
+            if toggle(ui, &mut auto, tr.autostart).changed() {
                 if let Err(e) = win::set_autostart(auto) { s.fail(e); }
                 system.autostart = win::autostart_enabled();
             }
         });
+        let tr = i18n::t();
         card(ui, CARD, LINE, |ui| {
-            ui.label(title("Сравнение «до и после»"));
-            ui.label(hint("Пока клавиша зажата, цвет обычный. Отпустили — пресет вернулся."));
+            ui.label(title(tr.compare_title));
+            ui.label(hint(tr.compare_hint));
             let key = s.cfg.compare_hotkey.clone();
             ui.horizontal(|ui| bind_control(ui, s, &key, Bind::Compare, acts, false));
         });
         card(ui, CARD, LINE, |ui| {
-            ui.label(title("Мониторы"));
+            ui.label(title(tr.monitors));
             let monitors = &system.monitors;
             let enabled = monitors.iter().filter(|m| !s.cfg.skip_displays.contains(&m.device)).count();
             for m in monitors {
@@ -577,47 +608,49 @@ impl App {
             }
         });
         card(ui, CARD, LINE, |ui| {
-            ui.label(title("Ограничение гаммы Windows"));
+            ui.label(title(tr.gamma_limit_title));
             if system.unlocked {
-                ui.label(hint("Снято. Если гамма всё ещё не меняется, перезагрузите ПК."));
+                ui.label(hint(tr.gamma_limit_unlocked));
             } else {
-                ui.label(hint("Нужно, только если Windows не принимает сильную гамму. Меняет реестр, спросит права администратора, действует после перезагрузки."));
-                if button(ui, Tone::Secondary, None, "Снять ограничение гаммы").clicked() { acts.push(Act::UnlockGamma); }
+                ui.label(hint(tr.gamma_limit_hint));
+                if button(ui, Tone::Secondary, None, tr.unlock_gamma).clicked() { acts.push(Act::UnlockGamma); }
             }
         });
         self.system = Some(system);
     }
 
     fn io_tab(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
+        let tr = i18n::t();
         ui.set_max_width(760.0);
-        ui.heading("Импорт и экспорт пресетов");
-        ui.label(hint("Обменивайтесь пресетами и профилями через JSON-файлы или компактные коды CG2:..."));
+        ui.heading(tr.io_heading);
+        ui.label(hint(tr.io_hint));
         ui.add_space(8.0);
         card(ui, CARD, LINE, |ui| {
-            ui.label(title("Экспорт наружу"));
+            ui.label(title(tr.export_heading));
             ui.horizontal_wrapped(|ui| {
-                if button(ui, Tone::Secondary, Some(Icon::Export), "Экспорт профиля JSON").clicked() { acts.push(Act::ExportProfile); }
-                if button(ui, Tone::Secondary, Some(Icon::Copy), "Копировать код CG2 профиля").clicked() { acts.push(Act::CopyCode); }
-                if button(ui, Tone::Secondary, Some(Icon::Export), "Экспорт всего config.json").clicked() { acts.push(Act::ExportConfig); }
+                if button(ui, Tone::Secondary, Some(Icon::Export), tr.export_profile_json).clicked() { acts.push(Act::ExportProfile); }
+                if button(ui, Tone::Secondary, Some(Icon::Copy), tr.copy_cg2).clicked() { acts.push(Act::CopyCode); }
+                if button(ui, Tone::Secondary, Some(Icon::Export), tr.export_config).clicked() { acts.push(Act::ExportConfig); }
             });
-            if button(ui, Tone::Quiet, None, "Перечитать config.json").clicked() { acts.push(Act::Reload); }
+            if button(ui, Tone::Quiet, None, tr.reload_config).clicked() { acts.push(Act::Reload); }
         });
         ui.add_space(8.0);
         card(ui, CARD, LINE, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.label(title("Импорт из файла или кода CG2:..."));
-                if button(ui, Tone::Secondary, None, "Открыть .json файл").clicked() { acts.push(Act::ImportFile); }
+                ui.label(title(tr.import_heading));
+                if button(ui, Tone::Secondary, None, tr.open_json_file).clicked() { acts.push(Act::ImportFile); }
             });
             egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
                 ui.add(egui::TextEdit::multiline(&mut self.import).font(egui::FontId::monospace(13.0))
                     .margin(egui::Margin::symmetric(10, 8)).desired_rows(9).desired_width(f32::INFINITY));
             });
-            if button(ui, Tone::Primary, None, "Импортировать текст").clicked() { acts.push(Act::ImportText); }
+            if button(ui, Tone::Primary, None, tr.import_text).clicked() { acts.push(Act::ImportText); }
         });
     }
 
     fn dialogs(&mut self, ctx: &egui::Context, s: &mut State, acts: &mut Vec<Act>) {
         let Some(mut dialog) = self.dialog.take() else { return };
+        let tr = i18n::t();
         let mut close = false;
         let mut browse = None;
         let frame = egui::Frame::new().fill(CARD).stroke(Stroke::new(1.0_f32, LINE_STRONG)).corner_radius(4).inner_margin(20);
@@ -626,8 +659,8 @@ impl App {
             ui.spacing_mut().item_spacing.y = 10.0;
             match &mut dialog {
                 Dialog::Pick { target, query, apps } => {
-                    ui.label(title("Запущенные программы"));
-                    ui.add(egui::TextEdit::singleline(query).hint_text("Поиск")
+                    ui.label(title(tr.running_apps));
+                    ui.add(egui::TextEdit::singleline(query).hint_text(tr.search)
                         .margin(egui::Margin::symmetric(10, 7)).desired_width(f32::INFINITY)).request_focus();
                     let q = query.trim().to_lowercase();
                     let shown: Vec<_> = apps.iter().filter(|a| format!("{} {}", a.0, a.1).to_lowercase().contains(&q)).collect();
@@ -635,17 +668,17 @@ impl App {
                     let mut chosen = shown.first().filter(|_| enter).map(|a| a.0.clone());
                     egui::ScrollArea::vertical().max_height(300.0).auto_shrink([false, true]).show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 2.0;
-                        if shown.is_empty() { ui.label(hint("Ничего не найдено")); }
+                        if shown.is_empty() { ui.label(hint(tr.nothing_found)); }
                         for (n, (exe, window)) in shown.into_iter().enumerate() {
 
                             if list_row(ui, n == 0 && !q.is_empty(), exe, window, false) { chosen = Some(exe.clone()); }
                         }
                     });
                     ui.horizontal(|ui| {
-                        if button(ui, Tone::Secondary, None, "Указать .exe в папке…").clicked() { browse = Some(target.clone()); }
-                        if button(ui, Tone::Quiet, None, "Обновить список").clicked() { *apps = sys::running_apps(); }
+                        if button(ui, Tone::Secondary, None, tr.browse_exe).clicked() { browse = Some(target.clone()); }
+                        if button(ui, Tone::Quiet, None, tr.refresh_list).clicked() { *apps = sys::running_apps(); }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            close |= button(ui, Tone::Quiet, None, "Отмена").clicked();
+                            close |= button(ui, Tone::Quiet, None, tr.cancel).clicked();
                         });
                     });
                     if let Some(exe) = chosen {
@@ -654,13 +687,13 @@ impl App {
                     }
                 }
                 Dialog::Rename { id, name, auto } => {
-                    ui.label(title("Название профиля"));
+                    ui.label(title(tr.profile_name));
                     ui.add(egui::TextEdit::singleline(name).margin(egui::Margin::symmetric(10, 7)).desired_width(f32::INFINITY));
-                    toggle(ui, auto, "Включать при открытии программы");
+                    toggle(ui, auto, tr.enable_on_open);
                     dialog_buttons(ui, |ui| {
-                        close |= button(ui, Tone::Quiet, None, "Отмена").clicked();
+                        close |= button(ui, Tone::Quiet, None, tr.cancel).clicked();
                         let ok = !name.trim().is_empty();
-                        if ui.add_enabled_ui(ok, |ui| button(ui, Tone::Primary, None, "Сохранить").clicked()).inner {
+                        if ui.add_enabled_ui(ok, |ui| button(ui, Tone::Primary, None, tr.save).clicked()).inner {
                             if let Some(p) = s.profile_mut(id) {
                                 (p.name, p.auto_switch) = (name.trim().into(), *auto);
                                 self.dirty = true;
@@ -670,13 +703,13 @@ impl App {
                     });
                 }
                 Dialog::RenamePreset { id, name } => {
-                    ui.label(title("Название пресета"));
+                    ui.label(title(tr.preset_name));
                     let entry = ui.add(egui::TextEdit::singleline(name).margin(egui::Margin::symmetric(10, 7)).desired_width(f32::INFINITY));
                     let enter = entry.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                     dialog_buttons(ui, |ui| {
-                        close |= button(ui, Tone::Quiet, None, "Отмена").clicked();
+                        close |= button(ui, Tone::Quiet, None, tr.cancel).clicked();
                         let ok = !name.trim().is_empty();
-                        if ui.add_enabled_ui(ok, |ui| button(ui, Tone::Primary, None, "Сохранить").clicked()).inner || (enter && ok) {
+                        if ui.add_enabled_ui(ok, |ui| button(ui, Tone::Primary, None, tr.save).clicked()).inner || (enter && ok) {
                             if let Some(p) = s.preset_mut(id) {
                                 p.name = name.trim().into();
                                 self.dirty = true;
@@ -686,15 +719,15 @@ impl App {
                     });
                 }
                 Dialog::Copy { preset, to, mv } => {
-                    ui.label(title("Копировать пресет в профиль"));
+                    ui.label(title(tr.copy_preset_title));
                     egui::ComboBox::from_id_salt("copy_to").selected_text(s.cfg.profiles.get(*to).map_or("", |p| &p.name))
                         .show_ui(ui, |ui| {
                             for (i, p) in s.cfg.profiles.iter().enumerate() { ui.selectable_value(to, i, &p.name); }
                         });
-                    toggle(ui, mv, "Переместить (удалить из текущего)");
+                    toggle(ui, mv, tr.move_preset);
                     dialog_buttons(ui, |ui| {
-                        close |= button(ui, Tone::Quiet, None, "Отмена").clicked();
-                        if button(ui, Tone::Primary, None, "Готово").clicked() {
+                        close |= button(ui, Tone::Quiet, None, tr.cancel).clicked();
+                        if button(ui, Tone::Primary, None, tr.done).clicked() {
 
                             let source = s.cfg.profiles.iter().position(|p| p.presets.iter().any(|x| x.id == *preset));
                             let found = s.preset_mut(preset).map(|p| p.clone());
@@ -707,7 +740,7 @@ impl App {
                                     s.cfg.profiles[source].presets.retain(|p| p.id != *preset);
                                     if source == s.profile { s.preset = s.cfg.profiles[source].presets.first().map(|p| p.id.clone()); }
                                 }
-                                s.say(format!("Скопировано в «{}»", s.cfg.profiles[*to].name));
+                                s.say(fmt1(tr.copied_to_fmt, &s.cfg.profiles[*to].name));
                                 self.dirty = true;
                             }
                             close = true;
@@ -715,15 +748,15 @@ impl App {
                     });
                 }
                 Dialog::ClearKeys(id) => {
-                    ui.label(title("Убрать все клавиши этого профиля?"));
+                    ui.label(title(tr.clear_keys_title));
                     dialog_buttons(ui, |ui| {
-                        close |= button(ui, Tone::Quiet, None, "Отмена").clicked();
-                        if button(ui, Tone::Danger, None, "Убрать").clicked() {
+                        close |= button(ui, Tone::Quiet, None, tr.cancel).clicked();
+                        if button(ui, Tone::Danger, None, tr.remove).clicked() {
                             if let Some(p) = s.profile_mut(id) {
                                 (p.cycle_hotkey, p.reset_hotkey) = (None, None);
                                 p.presets.iter_mut().for_each(|pre| pre.direct_hotkey = None);
                                 self.dirty = true;
-                                s.say("Все бинды профиля сброшены");
+                                s.say(tr.all_keys_cleared);
                             }
                             close = true;
                         }
@@ -732,11 +765,11 @@ impl App {
                 Dialog::DeleteProfile(id) => {
                     let index = s.cfg.profiles.iter().position(|p| p.id == *id);
                     let name = index.map_or("", |i| s.cfg.profiles[i].name.as_str());
-                    ui.label(title(format!("Удалить «{name}»?")));
-                    ui.label(hint("Вместе с игрой удалятся все её пресеты и клавиши. Отменить это нельзя."));
+                    ui.label(title(fmt1(tr.delete_profile_fmt, name)));
+                    ui.label(hint(tr.delete_profile_hint));
                     dialog_buttons(ui, |ui| {
-                        close |= button(ui, Tone::Quiet, None, "Отмена").clicked();
-                        if button(ui, Tone::Danger, Some(Icon::Trash), "Удалить").clicked() {
+                        close |= button(ui, Tone::Quiet, None, tr.cancel).clicked();
+                        if button(ui, Tone::Danger, Some(Icon::Trash), tr.delete).clicked() {
                             if let Some(i) = index { acts.extend([Act::Select(i), Act::DeleteProfile]); }
                             close = true;
                         }
@@ -744,18 +777,18 @@ impl App {
                 }
                 Dialog::DeletePreset(id) => {
                     let name = s.cfg.profiles.iter().flat_map(|p| &p.presets).find(|p| p.id == *id).map_or("", |p| &p.name);
-                    ui.label(title(format!("Удалить пресет «{name}»?")));
-                    ui.label(hint("Вместе с ним удалится его клавиша. Отменить это нельзя."));
+                    ui.label(title(fmt1(tr.delete_preset_fmt, name)));
+                    ui.label(hint(tr.delete_preset_hint));
                     dialog_buttons(ui, |ui| {
-                        close |= button(ui, Tone::Quiet, None, "Отмена").clicked();
-                        if button(ui, Tone::Danger, Some(Icon::Trash), "Удалить").clicked() {
+                        close |= button(ui, Tone::Quiet, None, tr.cancel).clicked();
+                        if button(ui, Tone::Danger, Some(Icon::Trash), tr.delete).clicked() {
                             acts.push(Act::DeletePreset(id.clone()));
                             close = true;
                         }
                     });
                 }
                 Dialog::Error(text) => {
-                    ui.label(title("Ошибка"));
+                    ui.label(title(tr.error_title));
                     ui.label(text.as_str());
                     dialog_buttons(ui, |ui| close |= button(ui, Tone::Primary, None, "OK").clicked());
                 }
@@ -797,14 +830,15 @@ impl App {
                 if let Some(index) = profile_with_exe(&s.cfg.profiles, exe) {
                     s.select_profile(index);
                     self.search.clear();
-                    return s.say("Эта игра уже добавлена");
+                    return s.say(i18n::t().game_already_added);
                 }
                 let preset = |name: &str, values| Preset {
                     id: gen_id("preset"), name: name.into(), values, include_in_cycle: Some(true), ..Default::default()
                 };
                 let bright = Values { brightness: Some(15.0), hue: Some(0.0), contrast: Some(120.0),
                     saturation: Some(115.0), gamma: Some(1.6), temperature: None };
-                let presets = vec![preset("Обычный", NEUTRAL), preset("Яркий", bright)];
+                let tr = i18n::t();
+                let presets = vec![preset(tr.preset_normal, NEUTRAL), preset(tr.preset_bright, bright)];
                 let name = std::path::Path::new(exe).file_stem().map_or(exe.clone(), |n| n.to_string_lossy().into_owned());
                 s.cfg.profiles.push(Profile {
                     id: gen_id("profile"), name, auto_switch: true,
@@ -818,7 +852,8 @@ impl App {
             _ => return,
         }
         s.last_match = None;
-        s.say(exe.map_or("Программа убрана".into(), |e| format!("Программа: {e}")));
+        let tr = i18n::t();
+        s.say(exe.map_or(tr.program_removed.into(), |e| fmt1(tr.program_fmt, e)));
         self.dirty = true;
     }
 
@@ -829,11 +864,11 @@ impl App {
             Act::Reset => s.reset(),
             Act::Capture(bind) => {
                 s.capture = Some(bind);
-                s.say("Нажмите клавишу (Esc: отмена, Backspace: сбросить)");
+                s.say(i18n::t().capture_prompt);
             }
             Act::ClearKey(bind) => {
                 if let Some(slot) = s.hotkey_mut(&bind) { *slot = None; }
-                s.say("Клавиша сброшена");
+                s.say(i18n::t().key_cleared);
                 self.dirty = true;
             }
             Act::Open(dialog) => self.dialog = Some(dialog),
@@ -856,7 +891,7 @@ impl App {
             Act::Duplicate => {
                 let Some(mut copy) = s.current().cloned() else { return };
                 fresh_ids(&mut copy);
-                copy.name += " (копия)";
+                copy.name += i18n::t().copy_suffix;
                 copy.apps.iter_mut().for_each(|a| a.id = gen_id("app"));
                 s.cfg.profiles.push(copy);
                 s.select_profile(s.cfg.profiles.len() - 1);
@@ -882,7 +917,7 @@ impl App {
                 match act {
                     Act::Move(a, b) if a < prof.presets.len() && b < prof.presets.len() => prof.presets.swap(a, b),
                     Act::AddPreset => {
-                        let pre = Preset { id: gen_id("preset"), name: format!("Пресет {}", prof.presets.len() + 1),
+                        let pre = Preset { id: gen_id("preset"), name: fmt1(i18n::t().preset_numbered_fmt, prof.presets.len() + 1),
                             values: NEUTRAL, include_in_cycle: Some(true), ..Default::default() };
                         activate = Some(pre.id.clone());
                         prof.presets.push(pre);
@@ -913,12 +948,13 @@ impl App {
     fn run_file(&mut self, ctx: &egui::Context, act: Act) -> Result<(), String> {
         let shared = self.shared.clone();
         let save_as = |name: &str| rfd::FileDialog::new().add_filter("JSON", &["json"]).set_file_name(name).save_file();
+        let tr = i18n::t();
         match act {
             Act::UnlockGamma => {
                 let result = win::unlock_gamma();
                 let mut s = lock(&shared);
                 match result {
-                    Ok(()) => s.say("Запрос отправлен. После подтверждения перезагрузите ПК."),
+                    Ok(()) => s.say(tr.unlock_sent),
                     Err(e) => s.fail(e),
                 }
             }
@@ -926,28 +962,28 @@ impl App {
                 let data = lock(&shared).preset_mut(&id).map(|p| envelope("preset", p));
                 if let (Some(data), Some(path)) = (data, save_as("preset.json")) {
                     write_json(&path, &data)?;
-                    lock(&shared).say("Пресет экспортирован");
+                    lock(&shared).say(tr.preset_exported);
                 }
             }
             Act::ExportProfile => {
-                let data = lock(&shared).current().map(|p| envelope("profile", p)).ok_or("Нет ни одного профиля.")?;
+                let data = lock(&shared).current().map(|p| envelope("profile", p)).ok_or(tr.no_profiles_err)?;
                 if let Some(path) = save_as("profile.json") {
                     write_json(&path, &data)?;
-                    lock(&shared).say("Профиль экспортирован");
+                    lock(&shared).say(tr.profile_exported);
                 }
             }
             Act::ExportConfig => {
                 if let Some(path) = save_as("config.json") {
                     let mut s = lock(&shared);
                     write_json(&path, &s.cfg)?;
-                    s.say("Сохранена вся конфигурация config.json");
+                    s.say(tr.config_exported);
                 }
             }
             Act::CopyCode => {
                 let mut s = lock(&shared);
-                let p = s.current().ok_or("Нет ни одного профиля.")?;
+                let p = s.current().ok_or(tr.no_profiles_err)?;
                 ctx.copy_text(share_code(&envelope("profile", p)));
-                s.say("Код CG2 профиля скопирован в буфер обмена");
+                s.say(tr.cg2_copied);
             }
             Act::ImportFile => {
                 if let Some(path) = rfd::FileDialog::new().add_filter("JSON", &["json"]).pick_file() {
@@ -964,15 +1000,19 @@ impl App {
                 let mut s = lock(&shared);
                 match read_config(&s.path) {
                     Ok(cfg) => {
+                        let lang = cfg.language.clone();
                         (s.cfg, s.writable, s.last_match, s.unsaved) = (cfg, true, None, None);
+                        i18n::init(lang.as_deref());
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Title(i18n::t().window_title.into()));
+                        self.system = None;
                         s.select_profile(0);
-                        s.say("config.json перечитан");
+                        s.say(i18n::t().config_reloaded);
                         if s.applied.is_some() { s.reapply(); }
                     }
 
                     Err(e) => {
                         let _ = std::fs::copy(&s.path, s.path.with_extension("json.bak"));
-                        s.fail(format!("config.json не перечитан ({e}), настройки оставлены прежними. Копия файла: config.json.bak"));
+                        s.fail(fmt1(tr.config_reload_failed_fmt, e));
                     }
                 }
             }
@@ -982,32 +1022,33 @@ impl App {
     }
 
     fn import_data(&mut self, text: &str) -> Result<(), String> {
+        let tr = i18n::t();
         let import = parse_import(text)?;
         let mut s = lock(&self.shared);
         match import {
             Import::Preset(_) if s.current().is_none() => {
-                return Err("Сначала добавьте игру или программу, пресет импортируется в неё.".into());
+                return Err(tr.import_preset_no_profile.into());
             }
             Import::Preset(mut pre) => {
                 pre.id = gen_id("preset");
                 let index = s.profile;
-                s.say(format!("Импортирован пресет «{}»", pre.name));
+                s.say(fmt1(tr.imported_preset_fmt, &pre.name));
                 s.cfg.profiles[index].presets.push(pre);
             }
             Import::Profile(mut p) => {
                 fresh_ids(&mut p);
-                s.say(format!("Импортирован профиль «{}»", p.name));
+                s.say(fmt1(tr.imported_profile_fmt, &p.name));
                 let first = s.cfg.profiles.is_empty();
                 s.cfg.profiles.push(p);
                 if first { s.select_profile(0); }
             }
             Import::Config(cfg) => {
 
-                let copy = backup_config(&s.path, &s.cfg).map_err(|e| format!("Импорт отменён: {e}"))?;
+                let copy = backup_config(&s.path, &s.cfg).map_err(|e| fmt1(tr.import_cancelled_fmt, e))?;
                 s.cfg = cfg;
                 s.select_profile(0);
                 s.last_match = None;
-                let done = format!("Конфигурация импортирована. Прежняя сохранена в {copy}");
+                let done = fmt1(tr.config_imported_fmt, copy);
                 s.say(done.clone());
 
                 if s.applied.is_some() { s.reapply_saying(Some(done)); }
@@ -1056,12 +1097,13 @@ impl eframe::App for App {
                 ui.label(RichText::new("ChromaGate").font(head(20.0)).color(TEXT));
                 ui.add_space(20.0);
                 ui.spacing_mut().item_spacing.x = 2.0;
-                for (which, text) in [(Tab::Studio, "Мои игры"), (Tab::Rules, "Дополнительно"), (Tab::Io, "Перенос настроек")] {
+                let tr = i18n::t();
+                for (which, text) in [(Tab::Studio, tr.tab_games), (Tab::Rules, tr.tab_advanced), (Tab::Io, tr.tab_io)] {
                     if tab(ui, self.tab == which, text).clicked() { self.tab = which; }
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 10.0;
-                    if button(ui, Tone::Secondary, Some(Icon::Power), "Выключить цвет").clicked() { acts.push(Act::Reset); }
+                    if button(ui, Tone::Secondary, Some(Icon::Power), tr.color_off).clicked() { acts.push(Act::Reset); }
                     if let Some(now) = on_screen(s) { badge(ui, &now); }
                 });
             });
@@ -1084,7 +1126,7 @@ impl eframe::App for App {
                     return;
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(hint(format!("Окно: {}", s.window)));
+                    ui.label(hint(fmt1(i18n::t().window_fmt, &s.window)));
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         ui.add(egui::Label::new(hint(s.status.as_str())).truncate());
                     });
@@ -1145,8 +1187,9 @@ impl eframe::App for App {
         drop(guard);
 
         if let Some(target) = self.browse.take() {
-            let picked = rfd::FileDialog::new().set_title("Выберите программу")
-                .add_filter("Программы", &["exe"]).add_filter("Все файлы", &["*"]).pick_file();
+            let tr = i18n::t();
+            let picked = rfd::FileDialog::new().set_title(tr.file_dialog_title)
+                .add_filter(tr.file_dialog_programs, &["exe"]).add_filter(tr.file_dialog_all, &["*"]).pick_file();
             if let Some(name) = picked.as_ref().and_then(|p| p.file_name()) {
                 let mut s = lock(&shared);
                 self.set_program(&mut s, target, Some(name.to_string_lossy().into_owned()));

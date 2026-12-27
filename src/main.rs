@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod engine;
+mod i18n;
 mod logic;
 mod nvidia;
 mod preview;
@@ -18,12 +19,17 @@ fn log_crash(path: &std::path::Path, text: &str) {
 
 fn main() -> eframe::Result {
     if !win::single_instance() { return Ok(()); }
+    i18n::init(None);
     let start_hidden = std::env::args().any(|a| a == "--tray");
     let dir = std::env::current_exe().ok().and_then(|p| p.parent().map(Into::into)).unwrap_or_else(|| std::path::PathBuf::from("."));
     let log = dir.join("crash.log");
     let panic_log = log.clone();
     std::panic::set_hook(Box::new(move |info| log_crash(&panic_log, &info.to_string())));
     let (shared, rx) = engine::new_shared(dir.join("config.json"));
+    {
+        let s = engine::lock(&shared);
+        i18n::init(s.cfg.language.as_deref());
+    }
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default().with_inner_size([1340.0, 800.0]).with_min_inner_size([1100.0, 620.0])
             .with_icon(eframe::egui::IconData { rgba: include_bytes!("icon.rgba").to_vec(), width: 256, height: 256 }),
@@ -31,7 +37,7 @@ fn main() -> eframe::Result {
     };
     let mut driver = None;
     let result = eframe::run_native(
-        "ChromaGate — Профили цвета и гаммы",
+        i18n::t().window_title,
         options,
         Box::new(|cc| {
             win::remember_window(cc);
@@ -50,6 +56,6 @@ fn main() -> eframe::Result {
         let _ = driver.join();
     }
     win::remove_tray();
-    if let Err(e) = &result { log_crash(&log, &format!("окно не запустилось: {e}")); }
+    if let Err(e) = &result { log_crash(&log, &i18n::fmt1(i18n::t().err_window_start_fmt, e)); }
     result
 }

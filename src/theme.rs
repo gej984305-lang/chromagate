@@ -255,9 +255,9 @@ pub fn toggle(ui: &mut Ui, on: &mut bool, text: &str) -> Response {
 
 pub fn keycap(ui: &mut Ui, key: Option<&str>, capturing: bool) -> Response {
     let (text, ink, fill, line) = match key {
-        _ if capturing => ("Нажмите клавишу…", ACCENT, ACCENT_SOFT, ACCENT),
+        _ if capturing => (crate::i18n::t().press_key, ACCENT, ACCENT_SOFT, ACCENT),
         Some(name) => (name, TEXT, RAISED, hex(0x5a5a5a)),
-        None => ("Назначить", TEXT_SEC, CLEAR, LINE_STRONG),
+        None => (crate::i18n::t().assign, TEXT_SEC, CLEAR, LINE_STRONG),
     };
     let galley = ui.painter().layout_no_wrap(text.to_owned(), semi(SMALL), ink);
     let (rect, resp) = ui.allocate_exact_size(vec2((galley.size().x + 20.0).max(60.0), 28.0), Sense::click());

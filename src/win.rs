@@ -118,11 +118,12 @@ pub fn remove_tray() {
 }
 
 unsafe fn menu(window: HWND) {
+    let tr = crate::i18n::t();
     let menu = CreatePopupMenu();
-    AppendMenuW(menu, MF_STRING, 1, wide("Открыть").as_ptr());
-    AppendMenuW(menu, MF_STRING, 2, wide("Выключить цвет").as_ptr());
+    AppendMenuW(menu, MF_STRING, 1, wide(tr.tray_open).as_ptr());
+    AppendMenuW(menu, MF_STRING, 2, wide(tr.color_off).as_ptr());
     AppendMenuW(menu, MF_SEPARATOR, 0, null());
-    AppendMenuW(menu, MF_STRING, 3, wide("Выход").as_ptr());
+    AppendMenuW(menu, MF_STRING, 3, wide(tr.tray_exit).as_ptr());
     let mut at = POINT { x: 0, y: 0 };
     GetCursorPos(&mut at);
     SetForegroundWindow(window);
@@ -214,7 +215,7 @@ pub fn set_autostart(on: bool) -> Result<(), String> {
             RegDeleteKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr())
         }
     };
-    if code == 0 { Ok(()) } else { Err(format!("Автозапуск не изменён (ошибка {code})")) }
+    if code == 0 { Ok(()) } else { Err(crate::i18n::fmt1(crate::i18n::t().err_autostart_fmt, code)) }
 }
 
 pub fn gamma_unlocked() -> bool {
@@ -235,5 +236,5 @@ pub fn unlock_gamma() -> Result<(), String> {
     let result = unsafe {
         ShellExecuteW(null_mut(), wide("runas").as_ptr(), wide(&reg).as_ptr(), wide(&args).as_ptr(), null(), SW_HIDE)
     };
-    if result as isize > 32 { Ok(()) } else { Err("Права администратора не получены, реестр не изменён".into()) }
+    if result as isize > 32 { Ok(()) } else { Err(crate::i18n::t().err_admin_denied.into()) }
 }

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.0
+
+- Added UI translations for English, German, Spanish, French, Polish, Portuguese, and Turkish alongside Russian
+- Picks the interface language from Windows on first launch, with a language selector on the Advanced tab
+
 ## 1.1.0
 
 First public release.

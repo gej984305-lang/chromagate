@@ -1,3 +1,4 @@
+use crate::i18n;
 use crate::logic::*;
 use crate::{sys, win};
 use eframe::egui;
@@ -16,8 +17,6 @@ pub enum Job {
 
     Quit(bool),
 }
-
-const RESET_MESSAGE: &str = "Сброшено к настройкам драйвера (ВЫКЛ)";
 
 #[derive(Clone, PartialEq)]
 pub enum Bind { Cycle(String), Reset(String), Direct(String), Compare }
@@ -72,7 +71,7 @@ impl State {
         self.unsaved = if self.writable {
             write_json(&self.path, &self.cfg).err()
         } else {
-            Some("config.json не прочитан, поэтому не перезаписывается".into())
+            Some(i18n::t().config_unwritable.into())
         };
     }
 
@@ -117,19 +116,19 @@ impl State {
             p.default_preset_id = Some(pre.id.clone());
             self.save();
         }
-        let msg = format!("Применено: {}", pre.name);
+        let msg = i18n::fmt1(i18n::t().applied_fmt, &pre.name);
         self.send(Some(pre), msg);
     }
 
     pub fn reset(&mut self) {
         (self.preset, self.applied) = (None, None);
         self.skipped = self.cfg.skip_displays.clone();
-        let _ = self.jobs.send(Job::Reset(self.skipped.clone(), RESET_MESSAGE.into()));
+        let _ = self.jobs.send(Job::Reset(self.skipped.clone(), i18n::t().reset_message.into()));
     }
 
     pub fn auto_reset(&mut self) {
         self.preset = None;
-        self.send(None, RESET_MESSAGE.into());
+        self.send(None, i18n::t().reset_message.into());
     }
 
     pub fn colors_screen(&self, id: &str, monitor: &str) -> bool {
@@ -139,7 +138,7 @@ impl State {
     pub fn compare(&mut self, vk: u32) {
         self.comparing = Some(vk);
         let keep = self.applied.clone();
-        self.send(None, "Сравнение: обычный цвет".into());
+        self.send(None, i18n::t().comparing_msg.into());
         self.applied = keep;
     }
 
@@ -153,12 +152,12 @@ impl State {
         let pre = self.applied.clone().and_then(|id| self.preset_mut(&id).map(|p| p.clone()));
         match pre {
             Some(pre) => {
-                let msg = note.unwrap_or_else(|| format!("Применено: {}", pre.name));
+                let msg = note.unwrap_or_else(|| i18n::fmt1(i18n::t().applied_fmt, &pre.name));
                 self.send(Some(pre), msg);
             }
             None => {
                 self.preset = None;
-                self.send(None, note.unwrap_or_else(|| RESET_MESSAGE.into()));
+                self.send(None, note.unwrap_or_else(|| i18n::t().reset_message.into()));
             }
         }
     }
@@ -183,7 +182,7 @@ impl State {
         let Some(bind) = self.capture.take() else { return };
         let own = MODS.iter().find(|m| m.0 == vk).map_or(0, |m| m.1);
         let mods = held_mods(now) & !own;
-        if mods == 0 && vk == 0x1B { return self.say("Клавиша не изменена"); }
+        if mods == 0 && vk == 0x1B { return self.say(i18n::t().key_unchanged); }
         let clear = mods == 0 && vk == 0x08;
         let mut name = String::new();
         for (bit, text) in [(CTRL, "Ctrl+"), (ALT, "Alt+"), (SHIFT, "Shift+"), (WIN, "Win+")] {
@@ -192,7 +191,7 @@ impl State {
         name += &sys::key_name(vk as u32);
         let value = (!clear).then(|| Hotkey { vk: vk as u32, name: name.clone(), code: name.clone(), mods });
         if let Some(slot) = self.hotkey_mut(&bind) { *slot = value; }
-        self.say(if clear { "Клавиша сброшена".into() } else { format!("Назначена клавиша: {name}") });
+        self.say(if clear { i18n::t().key_cleared.into() } else { i18n::fmt1(i18n::t().key_assigned_fmt, name) });
         self.save();
     }
 
@@ -273,12 +272,12 @@ impl State {
 
                 self.profile = index;
                 self.preset = Some(pre.id.clone());
-                let msg = format!("Авто: {} → {}", self.cfg.profiles[index].name, pre.name);
+                let msg = i18n::fmt2(i18n::t().auto_applied_fmt, &self.cfg.profiles[index].name, &pre.name);
                 self.send(Some(pre), msg);
             }
             None => {
                 self.preset = None;
-                self.send(None, "Окно без профиля: цвет сброшен".into());
+                self.send(None, i18n::t().unmatched_reset.into());
             }
         }
         true
@@ -319,7 +318,7 @@ pub fn spawn_driver(shared: Shared, rx: Receiver<Job>, ctx: egui::Context) -> Jo
             let mut s = lock(&shared);
             match result {
                 Ok(()) => s.say(ok),
-                Err(e) => s.fail(format!("Ошибка драйвера: {e}")),
+                Err(e) => s.fail(i18n::fmt1(i18n::t().driver_error_fmt, e)),
             }
             drop(s);
             repaint_if_visible(&ctx);
@@ -369,7 +368,7 @@ pub fn new_shared(path: PathBuf) -> (Shared, Receiver<Job>) {
     let (jobs, rx) = channel();
     let mut state = State {
         cfg, path, writable, profile: 0, preset: None, applied: None, auto: true, foreign: false, capture: None, comparing: None,
-        status: "Готово".into(), error: false, unsaved: None, window: "—".into(), screen: None, skipped: Vec::new(), last_match: None, jobs,
+        status: i18n::t().ready.into(), error: false, unsaved: None, window: "—".into(), screen: None, skipped: Vec::new(), last_match: None, jobs,
     };
     state.select_profile(0);
     if let Some(w) = warning { state.fail(w); }
