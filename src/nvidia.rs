@@ -16,12 +16,17 @@ fn version<T>() -> u32 { std::mem::size_of::<T>() as u32 | 1 << 16 }
 type Query = unsafe extern "C" fn(u32) -> *const c_void;
 type Initialize = unsafe extern "C" fn() -> i32;
 type FindDisplay = unsafe extern "C" fn(*const u8, *mut Display) -> i32;
+type OutputId = unsafe extern "C" fn(Display, *mut u32) -> i32;
 type DvcCall = unsafe extern "C" fn(Display, u32, *mut Dvc) -> i32;
 type HueGet = unsafe extern "C" fn(Display, u32, *mut Hue) -> i32;
 type HueSet = unsafe extern "C" fn(Display, u32, i32) -> i32;
 
 pub struct Nvidia {
-    find: FindDisplay, dvc_get: DvcCall, dvc_set: DvcCall, hue_get: HueGet, hue_set: HueSet,
+    find: FindDisplay,
+    output_id: Option<OutputId>,
+    dvc_get: DvcCall,
+    dvc_set: DvcCall,
+    hue: Option<(HueGet, HueSet)>,
 }
 
 impl Nvidia {
@@ -33,20 +38,23 @@ impl Nvidia {
             let dll = LoadLibraryExW(name.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
             if dll.is_null() { return None; }
             let query: Query = std::mem::transmute(GetProcAddress(dll, c"nvapi_QueryInterface".as_ptr().cast())?);
-            macro_rules! f {
+            macro_rules! opt {
                 ($id:literal, $ty:ty) => {{
                     let p = query($id);
-                    if p.is_null() { return None; }
-                    std::mem::transmute::<*const c_void, $ty>(p)
+                    (!p.is_null()).then(|| std::mem::transmute::<*const c_void, $ty>(p))
                 }};
+            }
+            macro_rules! f {
+                ($id:literal, $ty:ty) => { opt!($id, $ty)? };
             }
             if f!(0x0150E828, Initialize)() != 0 { return None; }
             Some(Nvidia {
                 find: f!(0x35C29134, FindDisplay),
+                output_id: opt!(0xD995937E, OutputId),
                 dvc_get: f!(0x0E45002D, DvcCall),
                 dvc_set: f!(0x4A82C2B1, DvcCall),
-                hue_get: f!(0x95B64341, HueGet),
-                hue_set: f!(0xF5A0F22C, HueSet),
+
+                hue: opt!(0x95B64341, HueGet).zip(opt!(0xF5A0F22C, HueSet)),
             })
         }
     }
@@ -59,40 +67,57 @@ impl Nvidia {
         (status == 0).then_some(display)
     }
 
+    fn output(&self, display: Display) -> u32 {
+        let Some(get_id) = self.output_id else { return 0 };
+        let mut id = 0u32;
+
+        if unsafe { get_id(display, &mut id) } == 0 { id } else { 0 }
+    }
+
     pub fn read(&self, display: Display) -> (Option<i32>, Option<i32>) {
+        let out = self.output(display);
         let mut dvc = Dvc { version: version::<Dvc>(), ..Default::default() };
         let mut hue = Hue { version: version::<Hue>(), ..Default::default() };
 
         unsafe {
-            (
-                ((self.dvc_get)(display, 0, &mut dvc) == 0).then_some(dvc.current),
-                ((self.hue_get)(display, 0, &mut hue) == 0).then_some(hue.current),
-            )
+            let vib = ((self.dvc_get)(display, out, &mut dvc) == 0).then_some(dvc.current);
+            let h = self.hue.and_then(|(get, _)| (get(display, out, &mut hue) == 0).then_some(hue.current));
+            (vib, h)
         }
     }
 
     pub fn apply(&self, preset: Option<&Preset>, display: Display, original: Option<&Original>) -> Result<(), String> {
         let values = preset.map(|p| p.values);
+        let out = self.output(display);
 
         unsafe {
             let mut dvc = Dvc { version: version::<Dvc>(), ..Default::default() };
-            let mut vibrance = (self.dvc_get)(display, 0, &mut dvc);
+            let mut vibrance = (self.dvc_get)(display, out, &mut dvc);
             if vibrance == 0 {
                 let target = values.map(|v| vibrance_level(v.saturation.unwrap_or(100.0), dvc.min, dvc.default, dvc.max))
-                    .or_else(|| original.and_then(|o| o.vibrance));
+                    .or_else(|| original.and_then(|o| o.vibrance))
+                    .map(|l| l.clamp(dvc.min, dvc.max));
                 if let Some(level) = target.filter(|&level| level != dvc.current) {
                     dvc.current = level;
-                    vibrance = (self.dvc_set)(display, 0, &mut dvc);
+                    vibrance = (self.dvc_set)(display, out, &mut dvc);
                 }
             }
-            let mut info = Hue { version: version::<Hue>(), ..Default::default() };
-            let mut hue = (self.hue_get)(display, 0, &mut info);
-            if hue == 0 {
+            let mut hue = 0;
+            if let Some((hue_get, hue_set)) = self.hue {
+                let mut info = Hue { version: version::<Hue>(), ..Default::default() };
+                let got = hue_get(display, out, &mut info);
+                if got == 0 {
 
-                let target = values.map(|v| (v.hue.unwrap_or(0.0).round() as i32).rem_euclid(360))
-                    .or_else(|| original.and_then(|o| o.hue));
-                if let Some(angle) = target.filter(|&angle| angle != info.current) {
-                    hue = (self.hue_set)(display, 0, angle);
+                    let target = values.map(|v| (v.hue.unwrap_or(0.0).round() as i32).rem_euclid(360))
+                        .or_else(|| original.and_then(|o| o.hue))
+                        .map(|a| a.rem_euclid(360));
+                    if let Some(angle) = target.filter(|&angle| angle != info.current) {
+                        hue = hue_set(display, out, angle);
+                    }
+                } else {
+                    let wanted = values.is_some_and(|v| v.hue.unwrap_or(0.0).rem_euclid(360.0) != 0.0)
+                        || original.and_then(|o| o.hue).is_some();
+                    if wanted { hue = got; }
                 }
             }
             match (vibrance, hue) {

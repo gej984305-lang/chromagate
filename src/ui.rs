@@ -59,10 +59,23 @@ pub struct App {
 
     zoom: bool,
     hide_after: Option<u8>,
+
+    channel: usize,
     system: Option<SystemInfo>,
 }
 
 struct SystemInfo { at: Instant, monitors: Vec<sys::Monitor>, autostart: bool, unlocked: bool }
+
+impl SystemInfo {
+
+    fn gpu(&self, s: &State) -> (GpuVendor, String) {
+        let pick = s.screen.as_deref()
+            .and_then(|dev| self.monitors.iter().find(|m| m.device == dev))
+            .or_else(|| self.monitors.iter().find(|m| !s.cfg.skip_displays.contains(&m.device)))
+            .or_else(|| self.monitors.first());
+        pick.map_or((GpuVendor::Other, String::new()), |m| (m.vendor, m.gpu.clone()))
+    }
+}
 
 fn title(text: impl Into<String>) -> RichText { RichText::new(text).font(head(18.0)).color(TEXT) }
 fn strong(text: impl Into<String>) -> RichText { RichText::new(text).font(semi(BODY)).color(TEXT) }
@@ -84,7 +97,7 @@ fn apps_text(rules: &[Rule]) -> String {
     rules.iter().map(|r| r.pattern.as_str()).collect::<Vec<_>>().join(", ")
 }
 
-fn summary(pre: &Preset) -> String {
+fn summary(pre: &Preset, nvidia: bool) -> String {
     let tr = i18n::t();
     if pre.use_driver_default { return tr.driver_default.into(); }
     let v = pre.values;
@@ -92,11 +105,20 @@ fn summary(pre: &Preset) -> String {
     if pre.temperature_enabled.unwrap_or(true) {
         if let Some(kelvin) = v.temperature.filter(|&k| k != 6500.0) { parts.push(format!("{kelvin:.0} K")); }
     }
-    if let Some(x) = v.brightness.filter(|&x| x != 0.0) { parts.push(format!("{} {x:+.0}", tr.s_brightness)); }
-    if let Some(x) = v.hue.filter(|&x| x != 0.0) { parts.push(format!("{} {x:+.0}", tr.s_hue)); }
-    if let Some(x) = v.contrast.filter(|&x| x != 100.0) { parts.push(format!("{} {x:.0}", tr.s_contrast)); }
-    if let Some(x) = v.saturation.filter(|&x| x != 100.0) { parts.push(format!("{} {x:.0}", tr.s_saturation)); }
-    if let Some(x) = v.gamma.filter(|&x| x != 1.0) { parts.push(format!("{} {x:.1}", tr.s_gamma)); }
+    if nvidia {
+        if let Some(x) = v.brightness.filter(|&x| x != 0.0) { parts.push(format!("{} {:.0}%", tr.s_brightness, nv_brightness_to_ui(x))); }
+        if let Some(x) = v.contrast.filter(|&x| x != 100.0) { parts.push(format!("{} {:.0}%", tr.s_contrast, nv_half(x))); }
+        if let Some(x) = v.gamma.filter(|&x| x != 1.0) { parts.push(format!("{} {x:.2}", tr.s_gamma)); }
+        if let Some(x) = v.saturation.filter(|&x| x != 100.0) { parts.push(format!("{} {:.0}%", tr.s_saturation, nv_half(x))); }
+        if let Some(x) = v.hue.filter(|&x| x.rem_euclid(360.0) != 0.0) { parts.push(format!("{} {:.0}°", tr.s_hue, x.rem_euclid(360.0))); }
+    } else {
+        if let Some(x) = v.brightness.filter(|&x| x != 0.0) { parts.push(format!("{} {x:+.0}", tr.s_brightness)); }
+        if let Some(x) = v.hue.filter(|&x| x != 0.0) { parts.push(format!("{} {x:+.0}", tr.s_hue)); }
+        if let Some(x) = v.contrast.filter(|&x| x != 100.0) { parts.push(format!("{} {x:.0}", tr.s_contrast)); }
+        if let Some(x) = v.saturation.filter(|&x| x != 100.0) { parts.push(format!("{} {x:.0}", tr.s_saturation)); }
+        if let Some(x) = v.gamma.filter(|&x| x != 1.0) { parts.push(format!("{} {x:.1}", tr.s_gamma)); }
+    }
+    if v.rgb.is_some() { parts.push("RGB".into()); }
     if parts.is_empty() { tr.no_color_changes.into() } else { parts.join(", ") }
 }
 
@@ -120,6 +142,28 @@ fn bind_control(ui: &mut Ui, s: &State, hotkey: &Option<Hotkey>, bind: Bind, act
     if keycap(ui, hotkey.as_ref().map(|h| h.name.as_str()), capturing).clicked() { acts.push(Act::Capture(bind.clone())); }
     if !reversed && hotkey.is_some() { remove = icon_button(ui, Tone::Quiet, Icon::Close, remove_tip).clicked(); }
     if remove { acts.push(Act::ClearKey(bind)); }
+}
+
+fn slider_row(ui: &mut Ui, label: &str, val: &mut f64, range: (f64, f64, f64), neutral: f64, unit: &str, colors: &[u32], enabled: bool, temp_on: Option<&mut bool>) -> (bool, bool) {
+    let mut temp_toggled = false;
+    let moved = ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 1.0;
+        ui.spacing_mut().interact_size.y = 20.0;
+        ui.horizontal(|ui| {
+            if let Some(on) = temp_on {
+                temp_toggled = ui.checkbox(on, label).on_hover_text(i18n::t().temp_toggle_tip).changed();
+            } else {
+                ui.label(label);
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let text = if range.2 < 0.1 { format!("{val:.2}{unit}") } else if range.2 < 1.0 { format!("{val:.1}{unit}") } else { format!("{val:.0}{unit}") };
+                let ink = if enabled && *val != neutral { ACCENT } else { TEXT_SEC };
+                ui.label(RichText::new(text).font(head(17.0)).color(ink));
+            });
+        });
+        fader(ui, val, range, neutral, colors, enabled)
+    }).inner;
+    (moved, temp_toggled)
 }
 
 fn gamma_curve(ui: &mut Ui, gamma: f64) {
@@ -148,8 +192,16 @@ impl App {
     pub fn new(cc: &eframe::CreationContext, shared: Shared, start_hidden: bool) -> Self {
         let ctx = &cc.egui_ctx;
         install(ctx);
-        App { preview: Preview::new(ctx), peek: false, wanted: None, zoom: false, hide_after: start_hidden.then_some(2), shared, tab: Tab::Studio, search: String::new(), name_edit: Default::default(), dialog: None,
+        App { preview: Preview::new(ctx), peek: false, wanted: None, zoom: false, hide_after: start_hidden.then_some(2), channel: 0, shared, tab: Tab::Studio, search: String::new(), name_edit: Default::default(), dialog: None,
             rule_edit: HashMap::new(), import: String::new(), dirty: false, browse: None, system: None }
+    }
+
+    fn refresh_system(&mut self) {
+        if self.system.as_ref().is_some_and(|c| c.at.elapsed() < Duration::from_secs(1)) { return; }
+        self.system = Some(SystemInfo {
+            at: Instant::now(), monitors: sys::monitors(),
+            autostart: win::autostart_enabled(), unlocked: win::gamma_unlocked(),
+        });
     }
 
     fn profiles_panel(&mut self, ui: &mut Ui, s: &mut State, acts: &mut Vec<Act>) {
@@ -180,7 +232,7 @@ impl App {
         });
     }
 
-    fn center_panel(&self, ui: &mut Ui, s: &State, acts: &mut Vec<Act>) {
+    fn center_panel(&self, ui: &mut Ui, s: &State, vendor: GpuVendor, acts: &mut Vec<Act>) {
         let tr = i18n::t();
         let Some(prof) = s.current() else {
             ui.add_space(96.0);
@@ -254,13 +306,16 @@ impl App {
             let active = s.preset.as_deref() == Some(&pre.id);
             let live = s.applied.as_deref() == Some(&pre.id);
             let apps = apps_text(&pre.apps);
-            let detail = if !active && !apps.is_empty() { fmt2(tr.program_detail_fmt, &apps, summary(pre)) } else { summary(pre) };
+            let detail = if !active && !apps.is_empty() { fmt2(tr.program_detail_fmt, &apps, summary(pre, vendor == GpuVendor::Nvidia)) } else { summary(pre, vendor == GpuVendor::Nvidia) };
             let clicked = clickable_card(ui, &pre.id, active, |ui| {
                 ui.allocate_ui_with_layout(vec2(ui.available_width(), 52.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     ui.set_min_height(52.0);
                     let (rect, _) = ui.allocate_exact_size(vec2(88.0, 52.0), Sense::hover());
+                    let shown = (vendor == GpuVendor::Amd && pre.values.rgb.is_some())
+                        .then(|| Preset { values: Values { rgb: None, ..pre.values }, ..pre.clone() });
+                    let sample = shown.as_ref().unwrap_or(pre);
                     swatch(ui.painter(), rect, SWATCH.map(|rgb| {
-                        let [r, g, b] = preview_color(rgb, pre);
+                        let [r, g, b] = preview_color(rgb, sample);
                         Color32::from_rgb(r, g, b)
                     }));
                     ui.add_space(6.0);
@@ -325,7 +380,7 @@ impl App {
         }
     }
 
-    fn inspector(&mut self, ui: &mut Ui, s: &mut State, acts: &mut Vec<Act>) {
+    fn inspector(&mut self, ui: &mut Ui, s: &mut State, vendor: GpuVendor, gpu_name: &str, acts: &mut Vec<Act>) {
         let tr = i18n::t();
         let Some(id) = s.preset.clone() else {
             ui.label(title(tr.correction_off));
@@ -335,7 +390,10 @@ impl App {
         let rules = target_rules(&s.cfg.profiles, &id);
         let Some(pre) = s.preset_mut(&id) else { return };
         let (mut edited, mut apply) = (false, false);
-        if self.name_edit.0 != id { self.name_edit = (id.clone(), pre.name.clone()); }
+        if self.name_edit.0 != id {
+            self.name_edit = (id.clone(), pre.name.clone());
+            self.channel = 0;
+        }
         let entry = ui.add(egui::TextEdit::singleline(&mut self.name_edit.1).font(semi(17.0))
             .margin(egui::Margin::symmetric(10, 6)).desired_width(f32::INFINITY));
         if entry.changed() && !self.name_edit.1.trim().is_empty() {
@@ -343,6 +401,7 @@ impl App {
             edited = true;
         }
         if !entry.has_focus() { self.name_edit.1 = pre.name.clone(); }
+        if !gpu_name.is_empty() { ui.label(hint(gpu_name)); }
 
         let mut temp_on = pre.temperature_enabled.unwrap_or(true);
 
@@ -355,41 +414,94 @@ impl App {
 
         let off = pre.use_driver_default;
         let mut temp_toggled = false;
+        let nvidia = vendor == GpuVendor::Nvidia;
+        let mut curve_gamma = if off { 1.0 } else { pre.values.gamma.unwrap_or(1.0) };
         let v = &mut pre.values;
-        let sliders: [(&str, &mut Option<f64>, (f64, f64, f64), f64, &[u32]); 6] = [
-            (tr.color_temperature, &mut v.temperature, (4000.0, 10000.0, 100.0), 6500.0, &[0xff9a3c, 0xf4f4f4, 0x7fb0ff]),
-            (tr.brightness, &mut v.brightness, (-100.0, 100.0, 1.0), 0.0, &[0x000000, 0xffffff]),
-            (tr.hue, &mut v.hue, (-30.0, 30.0, 1.0), 0.0, &[0xc2449a, 0xd04a3c, 0xc9a23a]),
-            (tr.contrast, &mut v.contrast, (0.0, 200.0, 1.0), 100.0, &[0x777777, 0x777777, 0xf0f0f0]),
-            (tr.saturation, &mut v.saturation, (0.0, 200.0, 1.0), 100.0, &[0x808080, 0xe0483e]),
-            (tr.gamma_gdi, &mut v.gamma, (GAMMA_MIN, GAMMA_MAX, 0.1), 1.0, &[0x222222, 0xd8d8d8]),
-        ];
-        for (i, (label, slot, range, neutral, colors)) in sliders.into_iter().enumerate() {
-            let mut value = if off { neutral } else { slot.unwrap_or(neutral) };
-
-            ui.scope(|ui| {
-                ui.spacing_mut().item_spacing.y = 1.0;
-                ui.spacing_mut().interact_size.y = 20.0;
-                let enabled = !off && (i != 0 || temp_on);
-                ui.horizontal(|ui| {
-                    if i == 0 {
-                        temp_toggled = ui.checkbox(&mut temp_on, label).on_hover_text(tr.temp_toggle_tip).changed();
-                    } else {
-                        ui.label(label);
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let mut text = if range.2 < 1.0 { format!("{value:.1}") } else { format!("{value:.0}") };
-                        if i == 0 { text.push_str(" K"); }
-
-                        let ink = if enabled && value != neutral { ACCENT } else { TEXT_SEC };
-                        ui.label(RichText::new(text).font(head(17.0)).color(ink));
-                    });
+        if nvidia {
+            let channels = [tr.channel_all, tr.channel_red, tr.channel_green, tr.channel_blue];
+            self.channel = self.channel.min(3);
+            ui.horizontal(|ui| {
+                egui::ComboBox::from_id_salt("nv_channel").selected_text(channels[self.channel]).show_ui(ui, |ui| {
+                    for (i, label) in channels.iter().enumerate() { ui.selectable_value(&mut self.channel, i, *label); }
                 });
-                if fader(ui, &mut value, range, neutral, colors, enabled) {
+                if v.rgb.is_some() { ui.label(hint("R/G/B")); }
+            });
+            let (ch_b, ch_c, ch_g) = if self.channel == 0 {
+                (v.brightness, v.contrast, v.gamma)
+            } else {
+                v.channel(self.channel - 1)
+            };
+            let mut b_ui = if off { 50.0 } else { nv_brightness_to_ui(ch_b.unwrap_or(0.0)) };
+            let mut c_ui = if off { 50.0 } else { nv_half(ch_c.unwrap_or(100.0)) };
+            let mut g_ui = if off { 1.0 } else { ch_g.unwrap_or(1.0) };
+            let mut vib_ui = if off { 50.0 } else { nv_half(v.saturation.unwrap_or(100.0)) };
+            let mut hue_ui = if off { 0.0 } else { v.hue.unwrap_or(0.0).rem_euclid(360.0) };
+            let mut temp_ui = if off { 6500.0 } else { v.temperature.unwrap_or(6500.0) };
+            curve_gamma = g_ui;
+
+            let rows: [(&str, &mut f64, (f64, f64, f64), f64, &str, &[u32], bool); 6] = [
+                (tr.brightness, &mut b_ui, (0.0, 100.0, 1.0), 50.0, "%", &[0x000000, 0xffffff], true),
+                (tr.contrast, &mut c_ui, (0.0, 100.0, 1.0), 50.0, "%", &[0x777777, 0x777777, 0xf0f0f0], true),
+                (tr.gamma_gdi, &mut g_ui, (GAMMA_MIN, GAMMA_MAX, 0.01), 1.0, "", &[0x222222, 0xd8d8d8], true),
+                (tr.digital_vibrance, &mut vib_ui, (0.0, 100.0, 1.0), 50.0, "%", &[0x808080, 0x76b900], true),
+                (tr.hue, &mut hue_ui, (0.0, 359.0, 1.0), 0.0, "°", &[0xe0483e, 0xc9a23a, 0x4cc38a, 0x4f9cf9, 0xc2449a, 0xe0483e], true),
+                (tr.color_temperature, &mut temp_ui, (4000.0, 10000.0, 100.0), 6500.0, " K", &[0xff9a3c, 0xf4f4f4, 0x7fb0ff], temp_on),
+            ];
+            let mut changed = [false; 6];
+            for (i, (label, val, range, neutral, unit, colors, on)) in rows.into_iter().enumerate() {
+                let (moved, toggled) = slider_row(ui, label, val, range, neutral, unit, colors, !off && on, (i == 5).then_some(&mut temp_on));
+                changed[i] = moved;
+                temp_toggled |= toggled;
+            }
+            if changed[0] || changed[1] || changed[2] {
+                if self.channel == 0 {
+                    if let Some(rgb) = v.rgb.as_mut() {
+                        for c in rgb.iter_mut() {
+                            if changed[0] { c.brightness = None; }
+                            if changed[1] { c.contrast = None; }
+                            if changed[2] { c.gamma = None; }
+                        }
+                    }
+                    if changed[0] { v.brightness = Some(nv_brightness_from_ui(b_ui)); }
+                    if changed[1] { v.contrast = Some(nv_double(c_ui)); }
+                    if changed[2] { v.gamma = Some(g_ui); }
+                    v.collapse_rgb();
+                } else {
+                    let base = ChannelValues { brightness: v.brightness, contrast: v.contrast, gamma: v.gamma };
+                    let rgb = v.rgb.get_or_insert([base; 3]);
+                    let slot = &mut rgb[self.channel - 1];
+                    if changed[0] { slot.brightness = Some(nv_brightness_from_ui(b_ui)); }
+                    if changed[1] { slot.contrast = Some(nv_double(c_ui)); }
+                    if changed[2] { slot.gamma = Some(g_ui); }
+                    v.collapse_rgb();
+                }
+                curve_gamma = g_ui;
+                apply = true;
+            }
+            if changed[3] { v.saturation = Some(nv_double(vib_ui)); apply = true; }
+            if changed[4] { v.hue = Some(hue_ui); apply = true; }
+            if changed[5] { v.temperature = Some(temp_ui); apply = true; }
+        } else {
+            let sliders: [(&str, &mut Option<f64>, (f64, f64, f64), f64, &str, &[u32]); 6] = [
+                (tr.color_temperature, &mut v.temperature, (4000.0, 10000.0, 100.0), 6500.0, " K", &[0xff9a3c, 0xf4f4f4, 0x7fb0ff]),
+                (tr.brightness, &mut v.brightness, (-100.0, 100.0, 1.0), 0.0, "", &[0x000000, 0xffffff]),
+                (tr.hue, &mut v.hue, (-30.0, 30.0, 1.0), 0.0, "", &[0xc2449a, 0xd04a3c, 0xc9a23a]),
+                (tr.contrast, &mut v.contrast, (0.0, 200.0, 1.0), 100.0, "", &[0x777777, 0x777777, 0xf0f0f0]),
+                (tr.saturation, &mut v.saturation, (0.0, 200.0, 1.0), 100.0, "", &[0x808080, 0xe0483e]),
+                (tr.gamma_gdi, &mut v.gamma, (GAMMA_MIN, GAMMA_MAX, 0.1), 1.0, "", &[0x222222, 0xd8d8d8]),
+            ];
+            let mut clear_rgb = false;
+            for (i, (label, slot, range, neutral, unit, colors)) in sliders.into_iter().enumerate() {
+                let mut value = if off { neutral } else { slot.unwrap_or(neutral) };
+                let (moved, toggled) = slider_row(ui, label, &mut value, range, neutral, unit, colors, !off && (i != 0 || temp_on), (i == 0).then_some(&mut temp_on));
+                temp_toggled |= toggled;
+                if moved {
                     *slot = Some(value);
+                    if vendor == GpuVendor::Amd && matches!(i, 1 | 3 | 5) { clear_rgb = true; }
                     apply = true;
                 }
-            });
+            }
+            if clear_rgb { v.rgb = None; }
         }
         if temp_toggled {
             pre.temperature_enabled = Some(temp_on);
@@ -401,13 +513,14 @@ impl App {
             pre.temperature_enabled = None;
             pre.use_driver_default = false;
             pre.values = NEUTRAL;
+            self.channel = 0;
             apply = true;
         }
         ui.label(hint(tr.applied_immediately));
         ui.separator();
-        let gamma = if pre.use_driver_default { 1.0 } else { pre.values.gamma.unwrap_or(1.0) };
-        ui.label(hint(fmt1(tr.gamma_value_fmt, format!("{gamma:.1}"))));
-        gamma_curve(ui, gamma);
+        let gamma_text = if nvidia { format!("{curve_gamma:.2}") } else { format!("{curve_gamma:.1}") };
+        ui.label(hint(fmt1(tr.gamma_value_fmt, gamma_text)));
+        gamma_curve(ui, curve_gamma);
         if apply { acts.push(Act::Activate(id)); }
         self.dirty |= edited || apply;
     }
@@ -545,12 +658,8 @@ impl App {
 
     fn program_card(&mut self, ui: &mut Ui, s: &mut State, acts: &mut Vec<Act>) {
         let tr = i18n::t();
-        let mut system = self.system.take()
-            .filter(|c| c.at.elapsed() < Duration::from_secs(1))
-            .unwrap_or_else(|| SystemInfo {
-                at: Instant::now(), monitors: sys::monitors(),
-                autostart: win::autostart_enabled(), unlocked: win::gamma_unlocked(),
-            });
+        self.refresh_system();
+        let mut system = self.system.take().unwrap();
         ui.label(title(tr.program));
         card(ui, CARD, LINE, |ui| {
             let mut chosen = i18n::lang();
@@ -599,7 +708,7 @@ impl App {
             for m in monitors {
                 let mut on = !s.cfg.skip_displays.contains(&m.device);
 
-                let changed = ui.add_enabled_ui(!on || enabled > 1, |ui| toggle(ui, &mut on, &m.label).changed()).inner;
+                let changed = ui.add_enabled_ui(!on || enabled > 1, |ui| toggle(ui, &mut on, &m.label).on_hover_text(&m.gpu).changed()).inner;
                 if changed {
                     if on { s.cfg.skip_displays.retain(|d| *d != m.device); } else { s.cfg.skip_displays.push(m.device.clone()); }
                     s.reapply();
@@ -836,7 +945,7 @@ impl App {
                     id: gen_id("preset"), name: name.into(), values, include_in_cycle: Some(true), ..Default::default()
                 };
                 let bright = Values { brightness: Some(15.0), hue: Some(0.0), contrast: Some(120.0),
-                    saturation: Some(115.0), gamma: Some(1.6), temperature: None };
+                    saturation: Some(115.0), gamma: Some(1.6), temperature: None, rgb: None };
                 let tr = i18n::t();
                 let presets = vec![preset(tr.preset_normal, NEUTRAL), preset(tr.preset_bright, bright)];
                 let name = std::path::Path::new(exe).file_stem().map_or(exe.clone(), |n| n.to_string_lossy().into_owned());
@@ -1071,6 +1180,8 @@ impl eframe::App for App {
         let mut guard = lock(&shared);
         let s = &mut *guard;
         let mut acts = Vec::new();
+        self.refresh_system();
+        let (vendor, gpu_name) = self.system.as_ref().unwrap().gpu(s);
         self.preview.poll(ctx);
         if self.zoom && self.dialog.is_none() && s.capture.is_none() && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.zoom = false;
@@ -1140,14 +1251,14 @@ impl eframe::App for App {
             }
             egui::SidePanel::right("inspector").exact_width(380.0).resizable(false).frame(frame(PANEL, egui::Margin::same(14)))
                 .show(ctx, |ui| {
-                    egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| self.inspector(ui, s, &mut acts));
+                    egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| self.inspector(ui, s, vendor, &gpu_name, &mut acts));
                 });
         }
         egui::CentralPanel::default().frame(frame(BG, egui::Margin::same(16))).show(ctx, |ui| match self.tab {
             Tab::Studio if zoomed => self.zoomed_view(ui, s),
 
             Tab::Studio => {
-                egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| self.center_panel(ui, s, &mut acts));
+                egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| self.center_panel(ui, s, vendor, &mut acts));
             }
             Tab::Rules => self.rules_tab(ui, s, &mut acts),
             Tab::Io => self.io_tab(ui, &mut acts),
@@ -1179,7 +1290,9 @@ impl eframe::App for App {
             }
             let rules = target_rules(&s.cfg.profiles, &id);
             let pre = s.preset_mut(&id)?;
-            let look = Preset { values: pre.values, use_driver_default: pre.use_driver_default || on_screen,
+            let mut values = pre.values;
+            if vendor == GpuVendor::Amd { values.rgb = None; }
+            let look = Preset { values, use_driver_default: pre.use_driver_default || on_screen,
                 temperature_enabled: pre.temperature_enabled, ..Default::default() };
             (!rules.is_empty()).then(|| Request { id: 0, rules, look, max })
         });

@@ -1,6 +1,6 @@
 [package]
 name = "chromagate"
-version = "1.2.0"
+version = "1.3.0"
 edition = "2021"
 description = "Per-application color and gamma profiles for AMD and NVIDIA on Windows"
 license = "MIT"

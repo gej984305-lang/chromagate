@@ -8,13 +8,44 @@ use std::path::{Path, PathBuf};
 
 pub const NEUTRAL: Values = Values {
     temperature: Some(6500.0), brightness: Some(0.0), hue: Some(0.0),
-    contrast: Some(100.0), saturation: Some(100.0), gamma: Some(1.0),
+    contrast: Some(100.0), saturation: Some(100.0), gamma: Some(1.0), rgb: None,
 };
 pub const GAMMA_MIN: f64 = 0.3;
 pub const GAMMA_MAX: f64 = 2.8;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GpuVendor { Amd, Nvidia, Other }
+
+pub fn vendor_from_id(device_id: &str, name: &str) -> GpuVendor {
+    let id = device_id.to_ascii_uppercase();
+    let n = name.to_ascii_lowercase();
+    if id.contains("VEN_10DE") || n.contains("nvidia") || n.contains("geforce") {
+        GpuVendor::Nvidia
+    } else if id.contains("VEN_1002") || n.contains("amd") || n.contains("radeon") {
+        GpuVendor::Amd
+    } else {
+        GpuVendor::Other
+    }
+}
+
+pub fn nv_brightness_to_ui(internal: f64) -> f64 { (internal / 2.0 + 50.0).clamp(0.0, 100.0) }
+pub fn nv_brightness_from_ui(ui: f64) -> f64 { ((ui - 50.0) * 2.0).clamp(-100.0, 100.0) }
+pub fn nv_half(internal: f64) -> f64 { (internal / 2.0).clamp(0.0, 100.0) }
+pub fn nv_double(ui: f64) -> f64 { (ui * 2.0).clamp(0.0, 200.0) }
+
 fn yes() -> bool { true }
 fn contains() -> String { "contains".into() }
+
+#[derive(Serialize, Deserialize, Clone, Copy, Default, PartialEq, Debug)]
+#[serde(default)]
+pub struct ChannelValues {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub brightness: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub contrast: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gamma: Option<f64>,
+}
 
 #[derive(Serialize, Deserialize, Clone, Copy, Default, PartialEq, Debug)]
 #[serde(default)]
@@ -26,6 +57,32 @@ pub struct Values {
     pub contrast: Option<f64>,
     pub saturation: Option<f64>,
     pub gamma: Option<f64>,
+
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rgb: Option<[ChannelValues; 3]>,
+}
+
+impl Values {
+
+    pub fn channel(self, ch: usize) -> (Option<f64>, Option<f64>, Option<f64>) {
+        let Some(c) = self.rgb.and_then(|r| r.get(ch).copied()) else {
+            return (self.brightness, self.contrast, self.gamma);
+        };
+        (c.brightness.or(self.brightness), c.contrast.or(self.contrast), c.gamma.or(self.gamma))
+    }
+
+    pub fn collapse_rgb(&mut self) {
+        if self.rgb.is_none() { return; }
+        let eff = |ch| {
+            let (b, c, g) = self.channel(ch);
+            (b.unwrap_or(0.0), c.unwrap_or(100.0), g.unwrap_or(1.0))
+        };
+        let (r, g, b) = (eff(0), eff(1), eff(2));
+        if r == g && g == b {
+            (self.brightness, self.contrast, self.gamma) = (Some(r.0), Some(r.1), Some(r.2));
+            self.rgb = None;
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Default, Debug)]
@@ -321,18 +378,33 @@ fn temperature_gains(kelvin: f64) -> [f64; 3] {
     [1.0 - 0.2 * t.max(0.0), 1.0 - 0.1 * (-t).max(0.0), 1.0 - 0.4 * (-t).max(0.0)]
 }
 
-fn tone(x: f64, v: Values) -> f64 {
-    let gamma = v.gamma.unwrap_or(1.0).clamp(GAMMA_MIN, GAMMA_MAX);
-    let contrast = v.contrast.unwrap_or(100.0).clamp(0.0, 200.0) / 100.0;
-    let brightness = v.brightness.unwrap_or(0.0).clamp(-100.0, 100.0) / 400.0;
+fn tone_ch(x: f64, brightness: Option<f64>, contrast: Option<f64>, gamma: Option<f64>) -> f64 {
+    let gamma = gamma.unwrap_or(1.0).clamp(GAMMA_MIN, GAMMA_MAX);
+    let contrast = (contrast.unwrap_or(100.0).clamp(0.0, 200.0) / 100.0).max(0.02);
+    let brightness = brightness.unwrap_or(0.0).clamp(-100.0, 100.0) / 400.0;
     ((x.powf(1.0 / gamma) - 0.5) * contrast + 0.5 + brightness).clamp(0.0, 1.0)
 }
 
 pub fn gamma_ramp(v: Values, temperature_enabled: bool) -> [[u16; 256]; 3] {
     let kelvin = if temperature_enabled { v.temperature.unwrap_or(6500.0) } else { 6500.0 };
-    temperature_gains(kelvin).map(|gain| std::array::from_fn(|i| {
-        (65535.0 * tone(i as f64 / 255.0, v) * gain).round() as u16
-    }))
+    let gains = temperature_gains(kelvin);
+    std::array::from_fn(|ch| {
+        let (b, c, g) = v.channel(ch);
+        let gain = gains[ch];
+        std::array::from_fn(|i| (65535.0 * tone_ch(i as f64 / 255.0, b, c, g) * gain).round() as u16)
+    })
+}
+
+pub fn safe_ramp(ramp: &[u16]) -> Vec<u16> {
+    let mut out = ramp.to_vec();
+    for ch in 0..3 {
+        let slice = &mut out[ch * 256..(ch + 1) * 256];
+        for (i, val) in slice.iter_mut().enumerate() {
+            let id = i as i32 * 257;
+            *val = (*val as i32).clamp((id - 32000).max(0), (id + 32000).min(65535)) as u16;
+        }
+    }
+    out
 }
 
 pub fn needs_driver(preset: Option<&Preset>) -> bool {
@@ -426,7 +498,11 @@ pub fn preview_color(rgb: [u8; 3], preset: &Preset) -> [u8; 3] {
     }
     h = (h + v.hue.unwrap_or(0.0) / 360.0).rem_euclid(1.0);
     s = (s * v.saturation.unwrap_or(100.0) / 100.0).min(1.0);
-    let mut out = hsl_to_rgb(h, s, l).map(|c| tone(c, v));
+    let base = hsl_to_rgb(h, s, l);
+    let mut out = std::array::from_fn(|ch| {
+        let (b, c, g) = v.channel(ch);
+        tone_ch(base[ch], b, c, g)
+    });
     if preset.temperature_enabled.unwrap_or(true) {
         let gains = temperature_gains(v.temperature.unwrap_or(6500.0));
         for (c, gain) in out.iter_mut().zip(gains) { *c *= gain; }
@@ -551,6 +627,52 @@ mod tests {
         assert!(gamma_ramp(Values { brightness: Some(100.0), ..NEUTRAL }, true)[0][0] > 0);
         assert_eq!([0.0, 100.0, 150.0, 200.0, 999.0].map(|s| vibrance_level(s, 0, 50, 100)), [0, 50, 75, 100, 100]);
         assert_eq!([0.0, 100.0, 200.0].map(|s| vibrance_level(s, -63, 0, 63)), [-63, 0, 63]);
+
+        let flat = gamma_ramp(Values { contrast: Some(0.0), ..NEUTRAL }, false);
+        assert!(flat[0][255] > flat[0][0]);
+        assert!(flat[0][0] < 32768 && 65535 - flat[0][255] < 32768);
+
+        let safe = safe_ramp(&[16384u16; 3 * 256]);
+        assert!(safe[255] > safe[0]);
+        for i in 0..256 { assert!((safe[i] as i32 - i as i32 * 257).abs() <= 32000); }
+    }
+
+    #[test]
+    fn vendor_detection_and_nvidia_scales() {
+        assert_eq!(vendor_from_id("PCI\\VEN_10DE&DEV_2782", ""), GpuVendor::Nvidia);
+        assert_eq!(vendor_from_id("", "NVIDIA GeForce RTX 4070"), GpuVendor::Nvidia);
+        assert_eq!(vendor_from_id("PCI\\VEN_1002&DEV_73FF", ""), GpuVendor::Amd);
+        assert_eq!(vendor_from_id("", "AMD Radeon RX 6600"), GpuVendor::Amd);
+        assert_eq!(vendor_from_id("PCI\\VEN_8086&DEV_4680", "Intel UHD Graphics"), GpuVendor::Other);
+        assert_eq!([0.0, 50.0, 100.0].map(nv_brightness_from_ui), [-100.0, 0.0, 100.0]);
+        assert_eq!([-100.0, 0.0, 100.0].map(nv_brightness_to_ui), [0.0, 50.0, 100.0]);
+        assert_eq!([0.0, 50.0, 100.0].map(nv_double), [0.0, 100.0, 200.0]);
+        assert_eq!([0.0, 100.0, 200.0].map(nv_half), [0.0, 50.0, 100.0]);
+        let mut v = Values {
+            rgb: Some([
+                ChannelValues { brightness: Some(20.0), contrast: None, gamma: Some(1.4) },
+                ChannelValues { brightness: Some(-20.0), contrast: None, gamma: Some(1.0) },
+                ChannelValues { brightness: Some(0.0), contrast: None, gamma: Some(0.8) },
+            ]),
+            ..NEUTRAL
+        };
+        let [r, g, b] = gamma_ramp(v, false);
+        assert!(r[128] > b[128] && b[128] > g[128] || r[128] > g[128]);
+        let p = Preset { values: v, ..Default::default() };
+        let seen = preview_color([128, 128, 128], &p);
+        assert!((seen[0] as i32 - (r[128] / 257) as i32).abs() <= 1);
+        assert!((seen[1] as i32 - (g[128] / 257) as i32).abs() <= 1);
+        assert!((seen[2] as i32 - (b[128] / 257) as i32).abs() <= 1);
+        v.rgb = Some([ChannelValues { brightness: Some(10.0), ..Default::default() }; 3]);
+        v.collapse_rgb();
+        assert!(v.rgb.is_none() && v.brightness == Some(10.0));
+
+        let mut back = Values {
+            rgb: Some([ChannelValues { brightness: Some(0.0), ..Default::default() }, ChannelValues::default(), ChannelValues::default()]),
+            ..Default::default()
+        };
+        back.collapse_rgb();
+        assert!(back.rgb.is_none() && back.brightness == Some(0.0));
     }
 
     #[test]

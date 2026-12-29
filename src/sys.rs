@@ -1,4 +1,4 @@
-use crate::logic::{gamma_ramp, matches_rule, needs_driver, targets, Original, Originals, Preset, Rule, Values};
+use crate::logic::{gamma_ramp, matches_rule, needs_driver, safe_ramp, targets, vendor_from_id, GpuVendor, Original, Originals, Preset, Rule, Values};
 use crate::nvidia::Nvidia;
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
@@ -316,7 +316,7 @@ fn text(buf: &[u16]) -> String {
     String::from_utf16_lossy(&buf[..buf.iter().position(|&c| c == 0).unwrap_or(buf.len())])
 }
 
-pub struct Monitor { pub device: String, pub label: String }
+pub struct Monitor { pub device: String, pub label: String, pub gpu: String, pub vendor: GpuVendor }
 
 pub fn monitors() -> Vec<Monitor> {
     let blank = || {
@@ -333,9 +333,11 @@ pub fn monitors() -> Vec<Monitor> {
         let mut screen = blank();
         unsafe { EnumDisplayDevicesW(adapter.DeviceName.as_ptr(), 0, &mut screen, 0) };
         let device = text(&adapter.DeviceName);
+        let gpu = text(&adapter.DeviceString);
+        let vendor = vendor_from_id(&text(&adapter.DeviceID), &gpu);
         let primary = if adapter.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE != 0 { crate::i18n::t().primary_suffix } else { "" };
         let label = format!("{} — {}{primary}", device.trim_start_matches(['\\', '.']), text(&screen.DeviceString));
-        found.push(Monitor { device, label });
+        found.push(Monitor { device, label, gpu, vendor });
     }
     found
 }
@@ -356,18 +358,14 @@ fn get_gamma(device: &str) -> Option<Vec<u16>> {
 fn set_gamma(ramp: &[u16], device: &str) -> Result<(), String> {
     let name = wide(device);
 
-    let ok = unsafe {
-
+    let apply = |data: &[u16]| unsafe {
         let dc = CreateDCW(name.as_ptr(), null(), null(), null());
-        if dc.is_null() {
-            0
-        } else {
-            let ok = SetDeviceGammaRamp(dc, ramp.as_ptr().cast());
-            DeleteDC(dc);
-            ok
-        }
+        if dc.is_null() { return 0; }
+        let ok = SetDeviceGammaRamp(dc, data.as_ptr().cast());
+        DeleteDC(dc);
+        ok
     };
-    if ok == 0 {
+    if apply(ramp) == 0 && apply(&safe_ramp(ramp)) == 0 {
         return Err(crate::i18n::t().err_gamma_rejected.into());
     }
     Ok(())

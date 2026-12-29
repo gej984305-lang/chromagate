@@ -377,7 +377,7 @@ pub fn fader(ui: &mut Ui, value: &mut f64, (lo, hi, step): (f64, f64, f64), neut
     if !(resp.dragged() || resp.clicked()) { return false; }
     let Some(pos) = resp.interact_pointer_pos() else { return false };
     let t = ((pos.x - track.left()) / track.width()).clamp(0.0, 1.0) as f64;
-    let new = ((lo + (t * (hi - lo) / step).round() * step) * 10.0).round() / 10.0;
+    let new = ((lo + (t * (hi - lo) / step).round() * step) * 100.0).round() / 100.0;
     let changed = new != *value;
     *value = new;
     changed
