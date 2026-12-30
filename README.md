@@ -1,3 +1,5 @@
+<img width="671" height="416" alt="изображение" src="https://github.com/user-attachments/assets/e258b479-8219-461d-a566-49e9f0e8d61a" />
+
 # ChromaGate
 
 English | [Русский](README.ru.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Français](README.fr.md) | [Polski](README.pl.md) | [Português](README.pt.md) | [Türkçe](README.tr.md)
