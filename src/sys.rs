@@ -1,4 +1,4 @@
-use crate::logic::{gamma_ramp, matches_rule, needs_driver, safe_ramp, targets, vendor_from_id, GpuVendor, Original, Originals, Preset, Rule, Values};
+use crate::logic::{drop_altgr, gamma_ramp, matches_rule, needs_driver, safe_ramp, targets, vendor_from_id, GpuVendor, Original, Originals, Preset, Rule, Values};
 use crate::nvidia::Nvidia;
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
@@ -150,7 +150,8 @@ impl Hardware {
         let stale: HashSet<String> = touched.difference(&selected).filter(|d| connected.contains(*d)).cloned().collect();
         let restored = self.restore(&stale);
         if selected.is_empty() {
-            return if auto { restored } else { Err(crate::i18n::t().err_no_monitor.into()) };
+
+            return if connected.is_empty() && !auto { Err(crate::i18n::t().err_no_monitor.into()) } else { restored };
         }
         if preset.is_none() { return self.restore(&selected).and(restored); }
         let saved = self.remember(&selected);
@@ -459,7 +460,9 @@ pub fn find_window(rules: &[Rule]) -> Option<(HWND, bool)> {
 }
 
 pub fn keys_down() -> [bool; 256] {
-    std::array::from_fn(|vk| unsafe { GetAsyncKeyState(vk as i32) } < 0)
+    let mut down = std::array::from_fn(|vk| unsafe { GetAsyncKeyState(vk as i32) } < 0);
+    drop_altgr(&mut down);
+    down
 }
 
 pub fn key_name(vk: u32) -> String {
@@ -470,6 +473,19 @@ pub fn key_name(vk: u32) -> String {
         4 => tr.key_mmb.into(),
         5 => tr.key_mouse4.into(),
         6 => tr.key_mouse5.into(),
+        0x13 => "Pause".into(),
+        0x2C => "PrintScreen".into(),
+        0x5B => "Left Win".into(),
+        0x5C => "Right Win".into(),
+        0x5D => "Menu".into(),
+        0x6F => "Num /".into(),
+        0x90 => "NumLock".into(),
+        0xA0 => "Left Shift".into(),
+        0xA1 => "Right Shift".into(),
+        0xA2 => "Left Ctrl".into(),
+        0xA3 => "Right Ctrl".into(),
+        0xA4 => "Left Alt".into(),
+        0xA5 => "Right Alt".into(),
         0x30..=0x39 | 0x41..=0x5A => (vk as u8 as char).to_string(),
         0x60..=0x69 => format!("Num{}", vk - 0x60),
         0x70..=0x87 => format!("F{}", vk - 0x6F),

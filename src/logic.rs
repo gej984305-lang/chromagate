@@ -102,10 +102,21 @@ pub const ALT: u8 = 2;
 pub const SHIFT: u8 = 4;
 pub const WIN: u8 = 8;
 
+pub fn drop_altgr(down: &mut [bool; 256]) {
+    const CONTROL: usize = 0x11;
+    const LCONTROL: usize = 0xA2;
+    const RCONTROL: usize = 0xA3;
+    const RMENU: usize = 0xA5;
+    if down[RMENU] && down[LCONTROL] {
+        down[LCONTROL] = false;
+        down[CONTROL] = down[RCONTROL];
+    }
+}
+
 pub fn bindable(vk: usize, mods: u8) -> bool {
     match vk {
         1 => mods != 0,
-        0 | 3 | 7 | 0xA0..=0xA5 | 255.. => false,
+        0 | 3 | 7 | 0x10..=0x12 | 255.. => false,
         _ => true,
     }
 }
@@ -467,6 +478,35 @@ impl Originals {
     }
 }
 
+pub fn skip_list(connected: &[String], excluded: &[String], window: Option<&str>) -> Vec<String> {
+    let mut skip = excluded.to_vec();
+    if connected.iter().all(|d| excluded.contains(d)) { skip.clear(); }
+
+    if let Some(screen) = window.filter(|w| connected.iter().any(|d| d == w)) {
+        skip.extend(connected.iter().filter(|d| *d != screen).cloned());
+    }
+    skip
+}
+
+pub struct Settled { known: Vec<String>, pending: Vec<String> }
+
+impl Settled {
+    pub fn new(known: Vec<String>) -> Self { Settled { known, pending: Vec::new() } }
+
+    pub fn changed(&mut self, now: Vec<String>) -> bool {
+        if now.is_empty() || now == self.known {
+            self.pending.clear();
+            return false;
+        }
+        if now != self.pending {
+            self.pending = now;
+            return false;
+        }
+        self.known = std::mem::take(&mut self.pending);
+        true
+    }
+}
+
 pub fn targets(connected: &HashSet<String>, skip: &[String], touched: &HashSet<String>, auto_reset: bool) -> HashSet<String> {
     connected.iter().filter(|d| if auto_reset { touched.contains(*d) } else { !skip.contains(d) }).cloned().collect()
 }
@@ -679,7 +719,46 @@ mod tests {
     fn mouse_buttons_are_bindable() {
         assert!([2, 4, 5, 6, 0x41, 0x77].iter().all(|&vk| bindable(vk, 0)));
         assert!(!bindable(1, 0) && bindable(1, CTRL));
-        assert!([0, 3, 7, 0xA0, 0xA5, 255].iter().all(|&vk| !bindable(vk, CTRL)));
+        assert!([0xA0, 0xA3, 0xA5].iter().all(|&vk| bindable(vk, 0)));
+        assert!([0, 3, 7, 0x10, 0x11, 0x12, 255].iter().all(|&vk| !bindable(vk, CTRL)));
+    }
+
+    #[test]
+    fn altgr_is_only_right_alt() {
+        let down = |keys: &[usize]| {
+            let mut d = [false; 256];
+            keys.iter().for_each(|&k| d[k] = true);
+            drop_altgr(&mut d);
+            (0..256).filter(|&k| d[k]).collect::<Vec<_>>()
+        };
+        assert_eq!(down(&[0x11, 0x12, 0xA2, 0xA5]), [0x12, 0xA5]);
+
+        assert_eq!(down(&[0x11, 0x12, 0xA2, 0xA3, 0xA5]), [0x11, 0x12, 0xA3, 0xA5]);
+
+        assert_eq!(down(&[0x11, 0xA2]), [0x11, 0xA2]);
+    }
+
+    #[test]
+    fn one_monitor_left_is_still_colored() {
+        let names = |n: &[&str]| n.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+
+        assert!(skip_list(&names(&["one"]), &names(&["one"]), None).is_empty());
+        assert!(skip_list(&names(&["one"]), &names(&["one"]), Some("one")).is_empty());
+
+        assert_eq!(skip_list(&names(&["one", "two"]), &names(&["two"]), None), names(&["two"]));
+
+        assert_eq!(skip_list(&names(&["one", "two"]), &names(&["two"]), Some("two")), names(&["two", "one"]));
+    }
+
+    #[test]
+    fn monitor_change_waits_until_it_settles() {
+        let list = |n: &[&str]| n.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let mut seen = Settled::new(list(&["one", "two"]));
+        assert!(!seen.changed(list(&["one", "two"])));
+        assert!(!seen.changed(list(&[])));
+        assert!(!seen.changed(list(&["one"])));
+        assert!(seen.changed(list(&["one"])));
+        assert!(!seen.changed(list(&["one"])));
     }
 
     #[test]

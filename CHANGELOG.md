@@ -1,4 +1,16 @@
 # Changelog
+## 1.3.1 — Hotkey and monitor switching fixes
+
+Fixes
+- **AltGr layouts in hotkey capture**: on layouts that use AltGr (Ukrainian, German, Polish and others), Windows reports an extra Left Ctrl together with Right Alt; the phantom Ctrl is now ignored, so Right Alt binds correctly instead of producing Ctrl+Alt.
+- **Left/right modifier keys**: Left and Right Ctrl, Alt, Shift and Win are now distinct bindable keys with proper names; added names for Pause, Print Screen, Left/Right Win, Menu, NumLock and Num /.
+- **Typing no longer triggers hotkeys**: global hotkeys stay inactive while you type in a text field of the app window.
+- **Hotkey capture cancelled on focus loss**: Alt+Tab away while assigning a key no longer captures keys pressed in another program.
+- **Monitor changes are handled automatically**: connecting or disconnecting a monitor, or changing the primary display, is detected (with debouncing) and the current color setup is reapplied, because Windows may reset gamma after topology changes. Reapplying no longer clears the preset selected in the editor.
+- **Monitor exclusion edge cases**: when every monitor is excluded, or the app window is on an excluded monitor, the remaining active monitor still receives color instead of applying nothing; the monitor list shows the effective selection and the status bar explains it.
+- **Moving a preset within the same profile no longer creates a duplicate**.
+- **Imported language applies immediately**: importing settings with another language switches the interface and window title at once, without a restart.
+
 ## 1.3.0 — NVIDIA Support
 
 What's new

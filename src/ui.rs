@@ -704,12 +704,19 @@ impl App {
         card(ui, CARD, LINE, |ui| {
             ui.label(title(tr.monitors));
             let monitors = &system.monitors;
-            let enabled = monitors.iter().filter(|m| !s.cfg.skip_displays.contains(&m.device)).count();
+            let connected: Vec<String> = monitors.iter().map(|m| m.device.clone()).collect();
+
+            let skip = skip_list(&connected, &s.cfg.skip_displays, None);
+            let enabled = connected.iter().filter(|d| !skip.contains(d)).count();
             for m in monitors {
-                let mut on = !s.cfg.skip_displays.contains(&m.device);
+                let mut on = !skip.contains(&m.device);
 
                 let changed = ui.add_enabled_ui(!on || enabled > 1, |ui| toggle(ui, &mut on, &m.label).on_hover_text(&m.gpu).changed()).inner;
                 if changed {
+
+                    if connected.iter().all(|d| s.cfg.skip_displays.contains(d)) {
+                        s.cfg.skip_displays.retain(|d| !connected.contains(d));
+                    }
                     if on { s.cfg.skip_displays.retain(|d| *d != m.device); } else { s.cfg.skip_displays.push(m.device.clone()); }
                     s.reapply();
                     self.dirty = true;
@@ -840,7 +847,9 @@ impl App {
 
                             let source = s.cfg.profiles.iter().position(|p| p.presets.iter().any(|x| x.id == *preset));
                             let found = s.preset_mut(preset).map(|p| p.clone());
-                            if let (Some(source), Some(mut copy), true) = (source, found, *to < s.cfg.profiles.len()) {
+
+                            let stays = *mv && source == Some(*to);
+                            if let (Some(source), Some(mut copy), true, false) = (source, found, *to < s.cfg.profiles.len(), stays) {
                                 copy.id = gen_id("preset");
                                 let new_id = copy.id.clone();
                                 s.cfg.profiles[*to].presets.push(copy);
@@ -1097,12 +1106,12 @@ impl App {
             Act::ImportFile => {
                 if let Some(path) = rfd::FileDialog::new().add_filter("JSON", &["json"]).pick_file() {
                     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-                    self.import_data(&text)?;
+                    self.import_data(ctx, &text)?;
                 }
             }
             Act::ImportText => {
                 let text = self.import.clone();
-                self.import_data(&text)?;
+                self.import_data(ctx, &text)?;
                 self.import.clear();
             }
             Act::Reload => {
@@ -1130,7 +1139,7 @@ impl App {
         Ok(())
     }
 
-    fn import_data(&mut self, text: &str) -> Result<(), String> {
+    fn import_data(&mut self, ctx: &egui::Context, text: &str) -> Result<(), String> {
         let tr = i18n::t();
         let import = parse_import(text)?;
         let mut s = lock(&self.shared);
@@ -1157,6 +1166,11 @@ impl App {
                 s.cfg = cfg;
                 s.select_profile(0);
                 s.last_match = None;
+
+                i18n::init(s.cfg.language.as_deref());
+                ctx.send_viewport_cmd(egui::ViewportCommand::Title(i18n::t().window_title.into()));
+                self.system = None;
+                let tr = i18n::t();
                 let done = fmt1(tr.config_imported_fmt, copy);
                 s.say(done.clone());
 
@@ -1297,6 +1311,7 @@ impl eframe::App for App {
             (!rules.is_empty()).then(|| Request { id: 0, rules, look, max })
         });
         self.preview.request(ctx, want);
+        guard.typing = ctx.wants_keyboard_input();
         drop(guard);
 
         if let Some(target) = self.browse.take() {

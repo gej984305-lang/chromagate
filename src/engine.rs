@@ -36,6 +36,8 @@ pub struct State {
     pub foreign: bool,
     pub capture: Option<Bind>,
 
+    pub typing: bool,
+
     pub comparing: Option<u32>,
     pub status: String,
     pub error: bool,
@@ -90,16 +92,14 @@ impl State {
         self.preset = self.current().and_then(|p| p.default_preset()).map(|p| p.id.clone());
     }
 
-    fn send(&mut self, preset: Option<Preset>, ok: String) {
+    fn send(&mut self, preset: Option<Preset>, mut ok: String) {
         self.applied = preset.as_ref().map(|p| p.id.clone());
-        let mut skip = self.cfg.skip_displays.clone();
+        let connected = connected_monitors();
 
-        if let (Some(_), Some(screen)) = (&preset, &self.screen) {
-            let all = sys::monitors();
-
-            if all.iter().any(|m| m.device == *screen) {
-                skip.extend(all.into_iter().map(|m| m.device).filter(|d| d != screen));
-            }
+        let window = self.screen.as_deref().filter(|_| preset.is_some());
+        let skip = skip_list(&connected, &self.cfg.skip_displays, window);
+        if window.is_some() && !connected.is_empty() && connected.iter().all(|d| skip.contains(d)) {
+            ok = i18n::t().monitor_off_msg.into();
         }
         self.skipped = skip.clone();
         let _ = self.jobs.send(Job::Apply(preset.map(Box::new), skip, ok));
@@ -122,7 +122,7 @@ impl State {
 
     pub fn reset(&mut self) {
         (self.preset, self.applied) = (None, None);
-        self.skipped = self.cfg.skip_displays.clone();
+        self.skipped = skip_list(&connected_monitors(), &self.cfg.skip_displays, None);
         let _ = self.jobs.send(Job::Reset(self.skipped.clone(), i18n::t().reset_message.into()));
     }
 
@@ -155,11 +155,14 @@ impl State {
                 let msg = note.unwrap_or_else(|| i18n::fmt1(i18n::t().applied_fmt, &pre.name));
                 self.send(Some(pre), msg);
             }
-            None => {
-                self.preset = None;
-                self.send(None, note.unwrap_or_else(|| i18n::t().reset_message.into()));
-            }
+
+            None => self.send(None, note.unwrap_or_else(|| i18n::t().reset_message.into())),
         }
+    }
+
+    pub fn monitors_changed(&mut self) {
+
+        if self.comparing.is_none() { self.reapply(); }
     }
 
     pub fn hotkey_mut(&mut self, bind: &Bind) -> Option<&mut Option<Hotkey>> {
@@ -174,14 +177,14 @@ impl State {
     fn capture_key(&mut self, now: &[bool; 256], previous: &[bool; 256]) {
         let held = held_mods(now);
         let keys = || (1..255usize).filter(move |&vk| bindable(vk, held));
-        let is_mod = |vk: usize| MODS.iter().any(|m| m.0 == vk);
+        let is_mod = |vk: usize| mod_bit(vk) != 0;
 
         let found = keys().find(|&vk| !is_mod(vk) && now[vk] && !previous[vk])
-            .or_else(|| keys().find(|&vk| is_mod(vk) && !now[vk] && previous[vk]));
+
+            .or_else(|| keys().find(|&vk| is_mod(vk) && !now[vk] && previous[vk] && !(vk == 0xA2 && now[0xA5])));
         let Some(vk) = found else { return };
         let Some(bind) = self.capture.take() else { return };
-        let own = MODS.iter().find(|m| m.0 == vk).map_or(0, |m| m.1);
-        let mods = held_mods(now) & !own;
+        let mods = held_mods(now) & !mod_bit(vk);
         if mods == 0 && vk == 0x1B { return self.say(i18n::t().key_unchanged); }
         let clear = mods == 0 && vk == 0x08;
         let mut name = String::new();
@@ -290,6 +293,24 @@ fn held_mods(down: &[bool; 256]) -> u8 {
     MODS.iter().filter(|m| down[m.0]).fold(0, |bits, m| bits | m.1)
 }
 
+fn mod_bit(vk: usize) -> u8 {
+    match vk {
+        0x10 | 0xA0 | 0xA1 => SHIFT,
+        0x11 | 0xA2 | 0xA3 => CTRL,
+        0x12 | 0xA4 | 0xA5 => ALT,
+        0x5B | 0x5C => WIN,
+        _ => 0,
+    }
+}
+
+fn connected_monitors() -> Vec<String> {
+    sys::monitors().into_iter().map(|m| m.device).collect()
+}
+
+fn monitor_signature() -> Vec<String> {
+    sys::monitors().into_iter().map(|m| format!("{}|{}", m.label, m.gpu)).collect()
+}
+
 fn repaint_if_visible(ctx: &egui::Context) {
     if win::window_visible() { ctx.request_repaint(); }
 }
@@ -330,11 +351,14 @@ pub fn spawn_driver(shared: Shared, rx: Receiver<Job>, ctx: egui::Context) -> Jo
 
 const KEY_POLL: Duration = Duration::from_millis(30);
 const WINDOW_POLL: Duration = Duration::from_millis(100);
+const MONITOR_POLL: Duration = Duration::from_secs(1);
 
 pub fn spawn_watcher(shared: Shared, ctx: egui::Context) {
     thread::spawn(move || {
         let mut previous = sys::keys_down();
         let mut last_window = Instant::now();
+        let mut last_monitors = Instant::now();
+        let mut screens = Settled::new(monitor_signature());
         loop {
             thread::sleep(KEY_POLL);
             let now = sys::keys_down();
@@ -345,15 +369,27 @@ pub fn spawn_watcher(shared: Shared, ctx: egui::Context) {
                 last_window = Instant::now();
                 sys::foreground()
             }).flatten();
+            let monitors = (last_monitors.elapsed() >= MONITOR_POLL).then(|| {
+                last_monitors = Instant::now();
+                monitor_signature()
+            });
             let own_window = win::in_front();
             let mut s = lock(&shared);
 
             if own_window { s.foreign = false; }
+
+            let cancelled = !own_window && s.capture.take().is_some();
+            if cancelled { s.say(i18n::t().key_unchanged); }
             let capturing = s.capture.is_some();
             let released = capturing && (0..256).any(|vk| previous[vk] && !now[vk]);
-            if capturing { s.capture_key(&now, &previous) } else if any { s.hotkeys(held_mods(&now), &pressed) }
+            let typing = own_window && s.typing;
+            if capturing { s.capture_key(&now, &previous) } else if any && !typing { s.hotkeys(held_mods(&now), &pressed) }
 
-            let mut repaint = capturing && (any || released);
+            let mut repaint = cancelled || (capturing && (any || released));
+            if monitors.is_some_and(|list| screens.changed(list)) {
+                s.monitors_changed();
+                repaint = true;
+            }
             repaint |= s.end_compare(&now);
             if let Some((title, exe, device)) = front { repaint |= s.watch_window(&title, &exe, &device); }
             drop(s);
@@ -367,7 +403,7 @@ pub fn new_shared(path: PathBuf) -> (Shared, Receiver<Job>) {
     let (cfg, warning, writable) = load_config(&path);
     let (jobs, rx) = channel();
     let mut state = State {
-        cfg, path, writable, profile: 0, preset: None, applied: None, auto: true, foreign: false, capture: None, comparing: None,
+        cfg, path, writable, profile: 0, preset: None, applied: None, auto: true, foreign: false, typing: false, capture: None, comparing: None,
         status: i18n::t().ready.into(), error: false, unsaved: None, window: "—".into(), screen: None, skipped: Vec::new(), last_match: None, jobs,
     };
     state.select_profile(0);
@@ -545,6 +581,37 @@ mod tests {
         s.save();
         assert!(s.unsaved.is_none());
         std::fs::remove_file(&s.path).unwrap();
+    }
+
+    #[test]
+    fn right_alt_is_assigned_as_right_alt() {
+        let path = std::env::temp_dir().join(gen_id("cg"));
+        let (shared, _rx) = new_shared(path.clone());
+        let mut s = lock(&shared);
+        let keys = |list: &[usize]| {
+            let mut d = [false; 256];
+            list.iter().for_each(|&k| d[k] = true);
+            drop_altgr(&mut d);
+            d
+        };
+
+        let altgr = keys(&[0x11, 0xA2, 0x12, 0xA5]);
+        s.capture = Some(Bind::Compare);
+        s.capture_key(&altgr, &keys(&[]));
+        s.capture_key(&keys(&[]), &altgr);
+        let key = s.cfg.compare_hotkey.clone().unwrap();
+        assert_eq!((key.vk, key.mods, key.name.as_str()), (0xA5, 0, "Right Alt"));
+
+        s.capture = Some(Bind::Compare);
+        s.capture_key(&altgr, &keys(&[0x11, 0xA2]));
+        assert!(s.capture.is_some());
+        s.capture_key(&keys(&[]), &altgr);
+        assert_eq!(s.cfg.compare_hotkey.as_ref().unwrap().vk, 0xA5);
+
+        s.capture = Some(Bind::Compare);
+        s.capture_key(&keys(&[0x11, 0xA3, 0x77]), &keys(&[0x11, 0xA3]));
+        assert_eq!(s.cfg.compare_hotkey.as_ref().unwrap().name, "Ctrl+F8");
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]
