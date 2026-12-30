@@ -1,4 +1,4 @@
-<img width="1342" height="832" alt="изображение" src="https://github.com/user-attachments/assets/e258b479-8219-461d-a566-49e9f0e8d61a" />
+<img width="671" height="416" alt="изображение" src="https://github.com/user-attachments/assets/e258b479-8219-461d-a566-49e9f0e8d61a" />
 
 # ChromaGate
 
